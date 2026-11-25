@@ -3,11 +3,11 @@ import { getTableColumns, getTableName } from "drizzle-orm";
 import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, test } from "vitest";
 import * as schema from "./schema";
-import { meetings, picks, places, visits } from "./schema";
+import { meetings, members, picks, places, visits } from "./schema";
 
 describe("pick table", () => {
   test("is a pick table and has no current-pick flag", () => {
-    expect(Object.keys(schema)).toEqual(["picks", "meetings", "places", "visits"]);
+    expect(Object.keys(schema)).toEqual(["picks", "meetings", "places", "visits", "members"]);
     expect(getTableName(picks)).toBe("picks");
 
     const columns = Object.keys(getTableColumns(picks));
@@ -90,8 +90,9 @@ describe("pick table", () => {
     const tags = journal.entries.map((entry) => entry.tag);
     const sql = readFileSync(new URL("../../drizzle/0005_perpetual_fixer.sql", import.meta.url), "utf8");
 
-    expect(tags.at(-2)).toBe("0004_square_prodigy");
-    expect(tags.at(-1)).toBe("0005_perpetual_fixer");
+    expect(tags).toContain("0004_square_prodigy");
+    expect(tags).toContain("0005_perpetual_fixer");
+    expect(tags.indexOf("0005_perpetual_fixer")).toBeGreaterThan(tags.indexOf("0004_square_prodigy"));
     expect(sql).toContain('ADD COLUMN "also_title"');
     expect(sql).toContain('ADD COLUMN "also_lookup_key"');
     expect(sql).toContain("picks_also_book");
@@ -132,6 +133,14 @@ describe("meeting table", () => {
     expect(checks.join("\n")).toContain("btrim");
     expect(uniques).toContain("meetings_one_row");
     expect(Object.keys(getTableColumns(meetings)).join(" ")).not.toMatch(/phone|email|latitude|longitude/i);
+  });
+});
+
+describe("members table", () => {
+  test("is the email list and does not point at a user row", () => {
+    expect(getTableName(members)).toBe("members");
+    expect(Object.keys(getTableColumns(members))).toEqual(["email", "active", "createdAt", "updatedAt"]);
+    expect(getTableConfig(members).foreignKeys).toEqual([]);
   });
 });
 

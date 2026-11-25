@@ -43,6 +43,13 @@
       "when": 1794333170015,
       "tag": "0005_perpetual_fixer",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795564829832,
+      "tag": "0006_blue_talkback",
+      "breakpoints": true
     }
   ]
 }

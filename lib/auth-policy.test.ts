@@ -217,8 +217,14 @@ describe("server-only env in the repo", () => {
     expect(authSource).not.toContain("VERCEL_URL");
     expect(authSource).toContain('provider: "pg"');
     expect(authSource).toContain("nextCookies()");
+    expect(authSource).toContain("firstName");
+    expect(authSource).toContain("lastName");
+    expect(authSource).toContain("session: security.session");
     const plugins = authSource.slice(authSource.indexOf("plugins: ["));
     expect(plugins.indexOf("magicLink(")).toBeLessThan(plugins.indexOf("nextCookies()"));
+
+    const security = authSecurityOptions({ NODE_ENV: "production" });
+    expect(security.session.cookieCache.enabled).toBe(false);
 
     const example = readFileSync(path.join(root, ".env.example"), "utf8");
     expect(example).toContain("BETTER_AUTH_URL=");

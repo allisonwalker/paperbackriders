@@ -4,7 +4,13 @@ import { assertRuntimeDatabase } from "../database-isolation";
 import { account, session, user, verification } from "./auth-schema";
 import * as clubSchema from "./schema";
 
-const schema = { ...clubSchema, user, session, account, verification };
+const schema = {
+  ...clubSchema,
+  user,
+  session,
+  account,
+  verification,
+};
 
 type Database = PostgresJsDatabase<typeof schema>;
 

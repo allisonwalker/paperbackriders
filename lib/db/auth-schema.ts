@@ -2,23 +2,32 @@ import { sql } from "drizzle-orm";
 import { boolean, check, index, pgTable, text, timestamp } from "drizzle-orm/pg-core";
 
 /**
- * Better Auth's login tables for the one record keeper.
- * This is not a member roster. Password sign-in is disabled, and the
- * account password column cannot hold a value.
+ * Better Auth account tables. The club email list lives in `members`, not here.
+ * Password sign-in stays off for now; the account password column cannot hold a
+ * value until a later story drops that check. `name` is first + last with a space.
  */
 
-export const user = pgTable("user", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified").default(false).notNull(),
-  image: text("image"),
-  createdAt: timestamp("created_at").defaultNow().notNull(),
-  updatedAt: timestamp("updated_at")
-    .defaultNow()
-    .$onUpdate(() => new Date())
-    .notNull(),
-});
+export const user = pgTable(
+  "user",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    firstName: text("first_name").notNull(),
+    lastName: text("last_name").notNull(),
+    email: text("email").notNull().unique(),
+    emailVerified: boolean("email_verified").default(false).notNull(),
+    image: text("image"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at")
+      .defaultNow()
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  (table) => [
+    check("user_first_name_present", sql`btrim(${table.firstName}) <> ''`),
+    check("user_last_name_present", sql`btrim(${table.lastName}) <> ''`),
+  ],
+);
 
 export const session = pgTable(
   "session",

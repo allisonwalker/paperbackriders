@@ -15,8 +15,16 @@ import {
 } from "./auth-policy";
 import { getDb } from "./db/client";
 import { authTables } from "./db/auth-schema";
+import { namesForAccount } from "./members";
 
 export { asRecordKeeper, RecordKeeperRequiredError, requireRecordKeeper } from "./record-keeper";
+export {
+  AdminRequiredError,
+  MemberRequiredError,
+  ensureRecordKeeperMember,
+  requireAdmin,
+  requireMember,
+} from "./members";
 
 let auth: ReturnType<typeof createAuth> | undefined;
 
@@ -39,16 +47,52 @@ export function createAuth(env: AuthEnv = process.env) {
     }),
     emailAndPassword: security.emailAndPassword,
     session: security.session,
+    user: {
+      additionalFields: {
+        firstName: { type: "string", required: true, input: true },
+        lastName: { type: "string", required: true, input: true },
+      },
+    },
     telemetry: { enabled: false },
     advanced: security.advanced,
     disabledPaths: [...CLOSED_AUTH_PATHS],
     databaseHooks: {
       user: {
         create: {
-          before: async (user) => (allowUserCreate(user, allowlisted) ? undefined : false),
+          before: async (user) => {
+            if (!allowUserCreate(user, allowlisted)) return false;
+            const names = namesForAccount({
+              firstName: "firstName" in user ? String(user.firstName ?? "") : "",
+              lastName: "lastName" in user ? String(user.lastName ?? "") : "",
+              name: typeof user.name === "string" ? user.name : "",
+              email: typeof user.email === "string" ? user.email : "",
+            });
+            return {
+              data: {
+                ...user,
+                firstName: names.firstName,
+                lastName: names.lastName,
+                name: names.name,
+              },
+            };
+          },
         },
         update: {
-          before: async (user) => (allowUserUpdate(user, allowlisted) ? undefined : false),
+          before: async (user) => {
+            if (!allowUserUpdate(user, allowlisted)) return false;
+            const firstName = "firstName" in user && typeof user.firstName === "string" ? user.firstName : null;
+            const lastName = "lastName" in user && typeof user.lastName === "string" ? user.lastName : null;
+            if (firstName === null || lastName === null) return undefined;
+            const names = namesForAccount({ firstName, lastName });
+            return {
+              data: {
+                ...user,
+                firstName: names.firstName,
+                lastName: names.lastName,
+                name: names.name,
+              },
+            };
+          },
         },
       },
       verification: {

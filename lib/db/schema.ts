@@ -152,3 +152,21 @@ export const visits = pgTable(
   },
   (table) => [check("visits_entered_name_present", sql`btrim(${table.enteredName}) <> ''`)],
 );
+
+/**
+ * Club email list. Independent of Better Auth `user`: an address can be active
+ * before an account exists, and deactivating keeps this row and any user row.
+ */
+export const members = pgTable(
+  "members",
+  {
+    email: text("email").primaryKey(),
+    active: boolean("active").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+  },
+  (table) => [
+    check("members_email_normalized", sql`${table.email} = lower(btrim(${table.email}))`),
+    check("members_email_has_at", sql`${table.email} like '%@%' and ${table.email} not like '@%' and ${table.email} not like '%@'`),
+  ],
+);
