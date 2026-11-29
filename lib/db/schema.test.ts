@@ -99,9 +99,10 @@ describe("pick table", () => {
     expect(sql).not.toContain("meeting_settled");
   });
 
-  test("the page stays on the Node.js runtime and does not check a session", () => {
+  test("the page stays on the Node.js runtime and confirms membership before catalog queries", () => {
     const source = readFileSync(new URL("../../app/page.tsx", import.meta.url), "utf8");
     expect(source).toContain('export const runtime = "nodejs"');
+    expect(source).toContain("requireClubMember");
     expect(source).toContain("loadNextMeeting");
     expect(source).not.toMatch(/better-auth|requireRecordKeeper|cookies\(/);
     expect(source).not.toMatch(/openlibrary\.org\/search/);

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
+import { requireClubMember } from "@/lib/club-gate";
 import { clubCalendarDate, clubMonthStart, clubTimeZone } from "@/lib/club-date";
-import { readEditAccess } from "@/lib/edit-access";
 import { loadEditorMeeting } from "@/lib/meeting";
 import { loadEditorPicks } from "@/lib/picks";
 import { loadVenueName } from "@/lib/visit-records";
@@ -12,20 +12,10 @@ import { readEditorQuery } from "./editor-query";
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
-export async function generateMetadata(): Promise<Metadata> {
-  await connection();
-  const access = await readEditAccess();
-  if (access.status === "signed-in") {
-    return {
-      title: "Records · Paperback Riders",
-      description: "Add or correct a month's pick for Paperback Riders.",
-    };
-  }
-  return {
-    title: "Sign in · Paperback Riders",
-    description: "Sign in to keep the Paperback Riders records.",
-  };
-}
+export const metadata: Metadata = {
+  title: "Records · Paperback Riders",
+  description: "Add or correct a month's pick for Paperback Riders.",
+};
 
 type EditSearch = {
   month?: string | string[];
@@ -39,11 +29,8 @@ type EditSearch = {
 
 export default async function EditPage({ searchParams }: { searchParams: Promise<EditSearch> }) {
   await connection();
-  const [access, query] = await Promise.all([readEditAccess(), searchParams]);
-  if (access.status !== "signed-in") {
-    return <EditScreen access={access} />;
-  }
-
+  const member = await requireClubMember("/edit");
+  const query = await searchParams;
   const { selectedMonth, notice, tab } = readEditorQuery(query);
   const now = new Date();
   const timeZone = clubTimeZone();
@@ -56,7 +43,7 @@ export default async function EditPage({ searchParams }: { searchParams: Promise
 
   return (
     <EditScreen
-      access={access}
+      access={{ status: "signed-in", email: member.email }}
       records={records}
       selectedMonth={selectedMonth}
       notice={notice}

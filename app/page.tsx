@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { requireClubMember } from "@/lib/club-gate";
 import { loadNextMeeting } from "@/lib/meeting";
 import { loadFeaturedPick, loadHistory, type HistoryState } from "@/lib/picks";
 import { PublicPage } from "./public-page";
@@ -8,6 +9,7 @@ export const dynamic = "force-dynamic";
 
 export default async function Page() {
   await connection();
+  await requireClubMember("/");
   const featured = await loadFeaturedPick();
   if (featured.status === "error") {
     return <PublicPage featured={featured} meeting={{ status: "none" }} history={failedHistory} />;

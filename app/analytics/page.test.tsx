@@ -1,11 +1,25 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("next/server", () => ({
   connection: vi.fn(async () => undefined),
 }));
+
+vi.mock("next/navigation", () => ({
+  redirect: vi.fn((url: string) => {
+    throw new Error(`REDIRECT:${url}`);
+  }),
+}));
+
+vi.mock("@/lib/club-gate", async () => {
+  const actual = await vi.importActual<typeof import("@/lib/club-gate")>("@/lib/club-gate");
+  return {
+    ...actual,
+    requireClubMember: vi.fn(),
+  };
+});
 
 vi.mock("@/lib/reading", () => ({
   loadReadingTotals: vi.fn(),
@@ -15,18 +29,24 @@ vi.mock("@/lib/visits", () => ({
   loadMeetingPins: vi.fn(),
 }));
 
+import { requireClubMember } from "@/lib/club-gate";
 import { loadReadingTotals } from "@/lib/reading";
 import { loadMeetingPins } from "@/lib/visits";
 import Page from "./page";
 
 describe("analytics route", () => {
-  test("does not check a session or proxy tiles", () => {
+  beforeEach(() => {
+    vi.mocked(requireClubMember).mockResolvedValue({ email: "member@example.com", userId: "user-1" });
+  });
+
+  test("confirms membership before loading totals or pins", () => {
     const source = readFileSync(path.join(import.meta.dirname, "page.tsx"), "utf8");
 
-    expect(source).not.toMatch(/requireRecordKeeper|getSession|better-auth|from ["']@\/lib\/auth/);
+    expect(source).toContain("requireClubMember");
+    expect(source.indexOf("requireClubMember")).toBeLessThan(source.indexOf("loadReadingTotals"));
+    expect(source.indexOf("requireClubMember")).toBeLessThan(source.indexOf("loadMeetingPins"));
     expect(source).not.toMatch(/["']use client["']/);
     expect(source).not.toMatch(/maplibre|geoapify|openlibrary|openfreemap/i);
-    expect(source).toContain("loadMeetingPins");
     expect(source).toContain("Analytics · Paperback Riders");
     expect(source).not.toContain("top genres");
     expect(source).not.toContain("Book analytics");
@@ -68,5 +88,15 @@ describe("analytics route", () => {
     expect(html).not.toContain("pages");
     expect(html).toContain('href="/"');
     expect(html).toContain('href="/analytics"');
+  });
+
+  test("redirects to login before querying when membership fails", async () => {
+    vi.mocked(requireClubMember).mockImplementation(async (returnTo) => {
+      throw new Error(`REDIRECT:/login?next=${encodeURIComponent(returnTo)}`);
+    });
+
+    await expect(Page()).rejects.toThrow("REDIRECT:/login?next=%2Fanalytics");
+    expect(loadReadingTotals).not.toHaveBeenCalled();
+    expect(loadMeetingPins).not.toHaveBeenCalled();
   });
 });

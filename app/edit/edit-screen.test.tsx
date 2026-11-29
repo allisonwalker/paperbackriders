@@ -601,8 +601,9 @@ describe("edit screen", () => {
   test("the edit page loads both records once, and a tab click does not ask the server", () => {
     const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
     const screenSource = readFileSync(new URL("./edit-screen.tsx", import.meta.url), "utf8");
+    expect(page).toContain("requireClubMember(\"/edit\")");
     expect(page).toMatch(/const \[records, meeting, venue\] = await Promise\.all\(\[\s*loadEditorPicks\(\),\s*loadEditorMeeting\(/);
-    expect(page).toMatch(/if \(access\.status !== "signed-in"\) \{\s*return <EditScreen access=\{access\} \/>;\s*\}/);
+    expect(page.indexOf("requireClubMember")).toBeLessThan(page.indexOf("loadEditorPicks"));
     expect(screenSource).toContain("history.pushState");
     expect(screenSource).not.toMatch(/router\.(push|replace)/);
     expect(screenSource).not.toMatch(/\bfetch\s*\(/);
