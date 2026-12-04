@@ -3,8 +3,8 @@ import { boolean, check, index, pgTable, text, timestamp } from "drizzle-orm/pg-
 
 /**
  * Better Auth account tables. The club email list lives in `members`, not here.
- * Password sign-in stays off for now; the account password column cannot hold a
- * value until a later story drops that check. `name` is first + last with a space.
+ * `account.password` holds Better Auth's scrypt hash and nothing outside Better
+ * Auth selects it. `name` is first + last with a space.
  */
 
 export const user = pgTable(
@@ -69,10 +69,7 @@ export const account = pgTable(
       .$onUpdate(() => new Date())
       .notNull(),
   },
-  (table) => [
-    index("account_userId_idx").on(table.userId),
-    check("account_password_unused", sql`${table.password} is null`),
-  ],
+  (table) => [index("account_userId_idx").on(table.userId)],
 );
 
 export const verification = pgTable(

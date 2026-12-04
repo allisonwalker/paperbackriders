@@ -40,7 +40,7 @@ export function memberDisplayName(firstName: string, lastName: string): string {
   return `${firstName.trim()} ${lastName.trim()}`.trim();
 }
 
-/** Derive required names when Better Auth only has a display name (magic-link path). */
+/** Derive required names when Better Auth only has a display name. */
 export function namesForAccount(input: {
   firstName?: string | null;
   lastName?: string | null;

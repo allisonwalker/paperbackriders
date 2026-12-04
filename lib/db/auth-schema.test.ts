@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import path from "node:path";
 import { getTableColumns, getTableName } from "drizzle-orm";
 import { getTableConfig, PgDialect } from "drizzle-orm/pg-core";
 import { describe, expect, test } from "vitest";
@@ -17,15 +19,20 @@ describe("auth tables", () => {
     );
   });
 
-  test("refuses to store a password", () => {
-    const dialect = new PgDialect();
-    const checks = getTableConfig(account).checks.map((constraint) => ({
-      name: constraint.name,
-      sql: dialect.sqlToQuery(constraint.value).sql,
-    }));
-    const password = checks.find((constraint) => constraint.name === "account_password_unused");
-    expect(password?.sql).toContain("password");
-    expect(password?.sql.toLowerCase()).toContain("is null");
+  test("lets the account row hold the password hash", () => {
+    const names = getTableConfig(account).checks.map((constraint) => constraint.name);
+    expect(names).not.toContain("account_password_unused");
+    expect(getTableColumns(account).password.notNull).toBe(false);
+
+    const migrations = path.resolve(import.meta.dirname, "../../drizzle");
+    const drops = readdirSync(migrations)
+      .filter((file) => file.endsWith(".sql"))
+      .filter((file) =>
+        readFileSync(path.join(migrations, file), "utf8").includes(
+          'ALTER TABLE "account" DROP CONSTRAINT "account_password_unused"',
+        ),
+      );
+    expect(drops).toEqual(["0007_account_password_hash.sql"]);
   });
 
   test("requires first and last name on the user row", () => {

@@ -1,4 +1,5 @@
 import { getAuth } from "@/lib/auth";
+import { isOpenAuthRoute } from "@/lib/auth-policy";
 import { toNextJsHandler } from "better-auth/next-js";
 
 export const runtime = "nodejs";
@@ -13,10 +14,16 @@ function authHandler(): Handler {
   return handler;
 }
 
+function closed(): Response {
+  return new Response("Not Found", { status: 404 });
+}
+
 export function GET(request: Request) {
+  if (!isOpenAuthRoute("GET", request.url)) return closed();
   return authHandler().GET(request);
 }
 
 export function POST(request: Request) {
+  if (!isOpenAuthRoute("POST", request.url)) return closed();
   return authHandler().POST(request);
 }

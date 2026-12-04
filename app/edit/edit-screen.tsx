@@ -23,7 +23,6 @@ import { signOutRecordKeeper } from "./actions";
 import { MeetingForm } from "./meeting-form";
 import { PlaceFinder } from "./place-form";
 import { DeletePickForm, PickForm, type PickFormValues } from "./pick-form";
-import { SignInForm } from "./sign-in-form";
 import { VenueForm, type VenueFormValues } from "./venue-form";
 
 const MARK_SRC = "/paperback-riders-mark.jpg";
@@ -105,7 +104,9 @@ function SignedOut() {
     <>
       <p className="kicker">Record keeper</p>
       <h2>Sign in</h2>
-      <SignInForm />
+      <p className="edit-note">
+        <Link href="/login?next=%2Fedit">Sign in on the login page</Link> to change the club&apos;s records.
+      </p>
     </>
   );
 }

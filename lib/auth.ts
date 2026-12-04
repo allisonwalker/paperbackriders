@@ -1,16 +1,14 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { magicLink } from "better-auth/plugins/magic-link";
 import { betterAuth } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
-import { deliverMagicLink, safeAuthLog } from "./auth-mail";
 import {
   CLOSED_AUTH_PATHS,
   allowUserCreate,
   allowUserUpdate,
-  allowVerificationCreate,
   assertServerOnlyAuthEnv,
   authSecurityOptions,
   requireAuthSecret,
+  safeAuthLog,
   type AuthEnv,
 } from "./auth-policy";
 import { getDb } from "./db/client";
@@ -41,13 +39,17 @@ export function createAuth(env: AuthEnv = process.env) {
   return betterAuth({
     secret: requireAuthSecret(env),
     baseURL: security.baseURL,
+    basePath: security.basePath,
     database: drizzleAdapter(getDb(), {
       provider: "pg",
       schema: authTables,
     }),
     emailAndPassword: security.emailAndPassword,
+    emailVerification: security.emailVerification,
+    account: security.account,
     session: security.session,
     user: {
+      ...security.user,
       additionalFields: {
         firstName: { type: "string", required: true, input: true },
         lastName: { type: "string", required: true, input: true },
@@ -97,23 +99,12 @@ export function createAuth(env: AuthEnv = process.env) {
       },
       verification: {
         create: {
-          before: async (verification) => (allowVerificationCreate(verification, allowlisted) ? undefined : false),
+          // No mailbox link exists until the setup and reset stories add theirs.
+          before: async () => false,
         },
       },
     },
-    plugins: [
-      magicLink({
-        expiresIn: 60 * 5,
-        storeToken: "hashed",
-        // The first accepted link creates the one user. Creation is refused
-        // for every other address by the user hook above. Password sign-up stays off.
-        disableSignUp: false,
-        sendMagicLink: async ({ email, url }) => {
-          await deliverMagicLink({ email, url, env });
-        },
-      }),
-      nextCookies(),
-    ],
+    plugins: [nextCookies()],
     logger: {
       level: "error",
       log: (level, message, ...args) => {

@@ -196,7 +196,7 @@ describe("membership migration and cookie cache", () => {
     };
     const sql = readFileSync(new URL("../drizzle/0006_blue_talkback.sql", import.meta.url), "utf8");
 
-    expect(journal.entries.at(-1)?.tag).toBe("0006_blue_talkback");
+    expect(journal.entries.map((entry) => entry.tag)).toContain("0006_blue_talkback");
     expect(sql).toContain('CREATE TABLE "members"');
     expect(sql).toContain('"active" boolean NOT NULL');
     expect(sql).toContain('ADD COLUMN "first_name"');

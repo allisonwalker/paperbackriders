@@ -52,12 +52,12 @@ const editor = {
 };
 
 describe("edit screen", () => {
-  test("the signed-out state asks for an email and has no pick form", () => {
+  test("the signed-out state points to the login page and has no pick form or link sign-in", () => {
     const html = renderToStaticMarkup(<EditScreen access={{ status: "signed-out" }} />);
     expect(html).toContain("Sign in");
-    expect(html).toContain("Email me a sign-in link");
-    expect(html).toContain('type="email"');
-    expect(html).toContain("Only the record keeper");
+    expect(html).toContain('href="/login?next=%2Fedit"');
+    expect(html).not.toContain("sign-in link");
+    expect(html).not.toContain("<form");
     expect(html).not.toContain('type="password"');
     expect(html).not.toContain("Sign out");
     expect(html).not.toContain("Save month");
