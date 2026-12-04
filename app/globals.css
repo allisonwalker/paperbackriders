@@ -390,6 +390,26 @@ h2 + .dateline,
   letter-spacing: -0.02em;
 }
 
+.login-form {
+  width: 100%;
+  max-width: 24rem;
+  margin: 1.5rem auto 0;
+  text-align: left;
+}
+
+.login-panel [role="alert"].login-error {
+  border-top: 0;
+  margin: 0.75rem 0 0;
+  padding-top: 0;
+  font-family: var(--font-outfit), sans-serif;
+  font-size: 0.95rem;
+  color: #9c2b1b;
+}
+
+.login-form [role="alert"].login-error {
+  margin: 0;
+}
+
 .edit-note {
   max-width: 36rem;
   margin: 0;

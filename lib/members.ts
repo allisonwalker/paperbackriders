@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { isRecordKeeperEmail, normalizeEmail } from "./auth-policy";
+import { user } from "./db/auth-schema";
 import { getDb } from "./db/client";
 import { members } from "./db/schema";
 
@@ -33,6 +34,7 @@ export type MemberIdentity = {
 
 export type MemberStore = {
   isActive: (email: string) => Promise<boolean>;
+  isActiveUser: (userId: string) => Promise<boolean>;
   insertRecordKeeperIfAbsent: (email: string) => Promise<"inserted" | "exists">;
 };
 
@@ -125,6 +127,18 @@ export function dbMemberStore(): MemberStore {
         .where(eq(members.email, email))
         .limit(1);
       return rows[0]?.active === true;
+    },
+    async isActiveUser(userId: string) {
+      const id = userId.trim();
+      if (!id) return false;
+      const rows = await getDb()
+        .select({ email: user.email })
+        .from(user)
+        .where(eq(user.id, id))
+        .limit(1);
+      const email = normalizeEmail(rows[0]?.email);
+      if (!email) return false;
+      return this.isActive(email);
     },
     async insertRecordKeeperIfAbsent(email: string) {
       const now = new Date();

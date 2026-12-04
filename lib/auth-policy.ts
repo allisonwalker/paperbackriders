@@ -152,6 +152,12 @@ export function sessionCookieAttributes(nodeEnv: string | undefined): {
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
+export const SIGN_IN_RATE_LIMIT = {
+  window: 15 * 60,
+  max: 5,
+} as const;
 
 export function authSecurityOptions(env: AuthEnv) {
   return {
@@ -173,7 +179,20 @@ export function authSecurityOptions(env: AuthEnv) {
       deleteUser: { enabled: false as const },
     },
     account: { accountLinking: { enabled: false as const } },
-    session: { cookieCache: { enabled: false as const } },
+    session: {
+      expiresIn: SESSION_MAX_AGE_SECONDS,
+      updateAge: SESSION_UPDATE_AGE_SECONDS,
+      cookieCache: { enabled: false as const },
+    },
+    rateLimit: {
+      enabled: true as const,
+      customRules: {
+        "/sign-in/email": {
+          window: SIGN_IN_RATE_LIMIT.window,
+          max: SIGN_IN_RATE_LIMIT.max,
+        },
+      },
+    },
     advanced: {
       useSecureCookies: env.NODE_ENV === "production",
       defaultCookieAttributes: sessionCookieAttributes(env.NODE_ENV),

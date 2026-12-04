@@ -1,5 +1,6 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
 import {
   CLOSED_AUTH_PATHS,
@@ -11,9 +12,15 @@ import {
   safeAuthLog,
   type AuthEnv,
 } from "./auth-policy";
+import {
+  createEmailScopedRateLimitStorage,
+  createPostgresRateLimitStorage,
+  withSignInRateLimitEmail,
+  type AuthRateLimitStorage,
+} from "./auth-rate-limit";
 import { getDb } from "./db/client";
 import { authTables } from "./db/auth-schema";
-import { namesForAccount } from "./members";
+import { dbMemberStore, namesForAccount, type MemberStore } from "./members";
 
 export { asRecordKeeper, RecordKeeperRequiredError, requireRecordKeeper } from "./record-keeper";
 export {
@@ -24,6 +31,12 @@ export {
   requireMember,
 } from "./members";
 
+export type AuthDependencies = {
+  database?: BetterAuthOptions["database"];
+  memberStore?: Pick<MemberStore, "isActiveUser">;
+  rateLimitStorage?: AuthRateLimitStorage;
+};
+
 let auth: ReturnType<typeof createAuth> | undefined;
 
 export function getAuth(): ReturnType<typeof createAuth> {
@@ -31,23 +44,33 @@ export function getAuth(): ReturnType<typeof createAuth> {
   return auth;
 }
 
-export function createAuth(env: AuthEnv = process.env) {
+export function createAuth(env: AuthEnv = process.env, deps: AuthDependencies = {}) {
   assertServerOnlyAuthEnv(env);
   const security = authSecurityOptions(env);
   const allowlisted = env.RECORD_KEEPER_EMAIL;
+  const memberStore = deps.memberStore ?? dbMemberStore();
+  const rateLimitStorage = createEmailScopedRateLimitStorage(
+    deps.rateLimitStorage ?? createPostgresRateLimitStorage(),
+  );
 
-  return betterAuth({
+  const instance = betterAuth({
     secret: requireAuthSecret(env),
     baseURL: security.baseURL,
     basePath: security.basePath,
-    database: drizzleAdapter(getDb(), {
-      provider: "pg",
-      schema: authTables,
-    }),
+    database:
+      deps.database ??
+      drizzleAdapter(getDb(), {
+        provider: "pg",
+        schema: authTables,
+      }),
     emailAndPassword: security.emailAndPassword,
     emailVerification: security.emailVerification,
     account: security.account,
     session: security.session,
+    rateLimit: {
+      ...security.rateLimit,
+      customStorage: rateLimitStorage,
+    },
     user: {
       ...security.user,
       additionalFields: {
@@ -97,6 +120,19 @@ export function createAuth(env: AuthEnv = process.env) {
           },
         },
       },
+      session: {
+        create: {
+          before: async (session) => {
+            const active = await memberStore.isActiveUser(session.userId);
+            if (!active) {
+              throw new APIError("UNAUTHORIZED", {
+                code: "INVALID_EMAIL_OR_PASSWORD",
+                message: "Invalid email or password",
+              });
+            }
+          },
+        },
+      },
       verification: {
         create: {
           // No mailbox link exists until the setup and reset stories add theirs.
@@ -115,4 +151,8 @@ export function createAuth(env: AuthEnv = process.env) {
       },
     },
   });
+
+  const baseHandler = instance.handler;
+  instance.handler = (request: Request) => withSignInRateLimitEmail(request, () => baseHandler(request));
+  return instance;
 }

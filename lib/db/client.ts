@@ -1,7 +1,7 @@
 import { drizzle, type PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import postgres from "postgres";
 import { assertRuntimeDatabase } from "../database-isolation";
-import { account, session, user, verification } from "./auth-schema";
+import { account, rateLimit, session, user, verification } from "./auth-schema";
 import * as clubSchema from "./schema";
 
 const schema = {
@@ -10,6 +10,7 @@ const schema = {
   session,
   account,
   verification,
+  rateLimit,
 };
 
 type Database = PostgresJsDatabase<typeof schema>;

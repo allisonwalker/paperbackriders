@@ -8,6 +8,9 @@ import {
   AUTH_BASE_PATH,
   CLOSED_AUTH_PATHS,
   OPEN_AUTH_ROUTES,
+  SESSION_MAX_AGE_SECONDS,
+  SESSION_UPDATE_AGE_SECONDS,
+  SIGN_IN_RATE_LIMIT,
   allowUserCreate,
   allowUserUpdate,
   assertServerOnlyAuthEnv,
@@ -147,7 +150,20 @@ describe("auth configuration", () => {
       requireEmailVerification: false,
       minPasswordLength: 8,
     });
-    expect(security.session.cookieCache.enabled).toBe(false);
+    expect(security.session).toEqual({
+      expiresIn: 60 * 60 * 24 * 30,
+      updateAge: 60 * 60 * 24,
+      cookieCache: { enabled: false },
+    });
+    expect(SESSION_MAX_AGE_SECONDS).toBe(60 * 60 * 24 * 30);
+    expect(SESSION_UPDATE_AGE_SECONDS).toBe(60 * 60 * 24);
+    expect(SIGN_IN_RATE_LIMIT).toEqual({ window: 900, max: 5 });
+    expect(security.rateLimit).toEqual({
+      enabled: true,
+      customRules: {
+        "/sign-in/email": { window: 900, max: 5 },
+      },
+    });
     expect(security.advanced.crossSubDomainCookies.enabled).toBe(false);
     expect(security.advanced.useSecureCookies).toBe(true);
   });
