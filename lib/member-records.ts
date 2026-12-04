@@ -1,12 +1,14 @@
 import { asc, eq } from "drizzle-orm";
 import { isRecordKeeperEmail, normalizeEmail } from "./auth-policy";
+import { session, user } from "./db/auth-schema";
 import { getDb } from "./db/client";
 import { members } from "./db/schema";
 import { requireAdmin, type MemberIdentity, type MemberStore, type SessionUser } from "./members";
 
 /**
  * Admin-only email list reads and writes. requireAdmin runs inside each
- * function. Session deletion on deactivate is a separate story.
+ * function. Deactivate sets active=false and deletes that user's sessions in
+ * the same transaction; the user row stays so ratings and attributions remain.
  */
 
 export type MemberRow = {
@@ -19,6 +21,8 @@ export type MemberListStore = {
   find(email: string): Promise<MemberRow | null>;
   insertActive(email: string, now: Date): Promise<void>;
   setActive(email: string, active: boolean, now: Date): Promise<void>;
+  /** Sets active=false and deletes that email's sessions in one write. */
+  deactivate(email: string, now: Date): Promise<void>;
 };
 
 export type MemberWriteOptions = {
@@ -103,7 +107,7 @@ export async function deactivateMember(
     const existing = await store.find(email);
     if (!existing) return { status: "missing", message: MISSING_MEMBER };
     if (!existing.active) return { status: "already-inactive", email };
-    await store.setActive(email, false, now);
+    await store.deactivate(email, now);
     return { status: "deactivated", email };
   } catch {
     return { status: "error" };
@@ -139,6 +143,27 @@ export function dbMemberListStore(): MemberListStore {
         .update(members)
         .set({ active, updatedAt: now })
         .where(eq(members.email, email));
+    },
+    async deactivate(email, now) {
+      // Membership flip and session delete must commit together. Either alone
+      // fails open: an inactive row with a live session, or a deleted session
+      // that sign-in can renew while still active.
+      await getDb().transaction(async (tx) => {
+        await tx
+          .update(members)
+          .set({ active: false, updatedAt: now })
+          .where(eq(members.email, email));
+
+        const users = await tx
+          .select({ id: user.id })
+          .from(user)
+          .where(eq(user.email, email))
+          .limit(1);
+        const userId = users[0]?.id;
+        if (!userId) return;
+
+        await tx.delete(session).where(eq(session.userId, userId));
+      });
     },
   };
 }

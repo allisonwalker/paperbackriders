@@ -1,5 +1,9 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { AdminRequiredError, MemberRequiredError } from "./members";
+import { authSecurityOptions } from "./auth-policy";
+import { AdminRequiredError, MemberRequiredError, requireMember } from "./members";
 import {
   addMember,
   deactivateMember,
@@ -8,10 +12,23 @@ import {
   type MemberRow,
 } from "./member-records";
 
-function memoryStore(seed: MemberRow[] = []): MemberListStore & { rows: Map<string, MemberRow> } {
+const source = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "member-records.ts"), "utf8");
+
+function memoryStore(
+  seed: MemberRow[] = [],
+  options?: { sessionsByEmail?: Map<string, string[]>; usersByEmail?: Map<string, string> },
+): MemberListStore & {
+  rows: Map<string, MemberRow>;
+  sessionsByEmail: Map<string, string[]>;
+  usersByEmail: Map<string, string>;
+} {
   const rows = new Map(seed.map((row) => [row.email, { ...row }]));
+  const sessionsByEmail = options?.sessionsByEmail ?? new Map<string, string[]>();
+  const usersByEmail = options?.usersByEmail ?? new Map<string, string>();
   return {
     rows,
+    sessionsByEmail,
+    usersByEmail,
     async list() {
       return [...rows.values()].sort((left, right) => left.email.localeCompare(right.email));
     },
@@ -27,6 +44,13 @@ function memoryStore(seed: MemberRow[] = []): MemberListStore & { rows: Map<stri
       const row = rows.get(email);
       if (!row) throw new Error("missing");
       rows.set(email, { email, active });
+    },
+    async deactivate(email) {
+      const row = rows.get(email);
+      if (!row) throw new Error("missing");
+      rows.set(email, { email, active: false });
+      // User row stays; only sessions for that account are cleared.
+      sessionsByEmail.set(email, []);
     },
   };
 }
@@ -167,8 +191,115 @@ describe("deactivateMember", () => {
     expect(store.rows.get("rider@example.com")?.active).toBe(false);
   });
 
+  test("sets active=false and deletes that user's sessions in one write", async () => {
+    const store = memoryStore([{ email: "rider@example.com", active: true }], {
+      sessionsByEmail: new Map([
+        ["rider@example.com", ["sess-phone", "sess-laptop"]],
+        ["other@example.com", ["sess-other"]],
+      ]),
+      usersByEmail: new Map([
+        ["rider@example.com", "user-rider"],
+        ["other@example.com", "user-other"],
+      ]),
+    });
+
+    await expect(
+      deactivateMember("rider@example.com", {
+        readSession: adminSession,
+        memberStore: activeStore,
+        allowlisted: "keeper@example.com",
+        store,
+      }),
+    ).resolves.toEqual({ status: "deactivated", email: "rider@example.com" });
+
+    expect(store.rows.get("rider@example.com")).toEqual({
+      email: "rider@example.com",
+      active: false,
+    });
+    expect(store.sessionsByEmail.get("rider@example.com")).toEqual([]);
+    expect(store.sessionsByEmail.get("other@example.com")).toEqual(["sess-other"]);
+    // User identity stays so ratings and attributions keep pointing at it.
+    expect(store.usersByEmail.get("rider@example.com")).toBe("user-rider");
+  });
+
+  test("deactivates an address with no account yet without inventing a user", async () => {
+    const store = memoryStore([{ email: "invitee@example.com", active: true }], {
+      sessionsByEmail: new Map(),
+      usersByEmail: new Map(),
+    });
+
+    await expect(
+      deactivateMember("invitee@example.com", {
+        readSession: adminSession,
+        memberStore: activeStore,
+        allowlisted: "keeper@example.com",
+        store,
+      }),
+    ).resolves.toEqual({ status: "deactivated", email: "invitee@example.com" });
+
+    expect(store.rows.get("invitee@example.com")?.active).toBe(false);
+    expect(store.usersByEmail.has("invitee@example.com")).toBe(false);
+    expect(store.sessionsByEmail.get("invitee@example.com")).toEqual([]);
+  });
+
+  test("after deactivate, requireMember fails so the next club request reaches only /login", async () => {
+    const store = memoryStore([{ email: "rider@example.com", active: true }], {
+      sessionsByEmail: new Map([["rider@example.com", ["sess-1"]]]),
+      usersByEmail: new Map([["rider@example.com", "user-rider"]]),
+    });
+
+    await deactivateMember("rider@example.com", {
+      readSession: adminSession,
+      memberStore: activeStore,
+      allowlisted: "keeper@example.com",
+      store,
+    });
+
+    // Sessions are gone — nothing to renew.
+    expect(store.sessionsByEmail.get("rider@example.com")).toEqual([]);
+
+    // Even a stale cookie with a user id fails the membership re-check.
+    await expect(
+      requireMember(async () => ({ email: "rider@example.com", userId: "user-rider" }), {
+        isActive: async (email) => store.rows.get(email)?.active === true,
+      }),
+    ).rejects.toBeInstanceOf(MemberRequiredError);
+  });
+
+  test("reactivating the same email restores membership for the same user row", async () => {
+    const store = memoryStore([{ email: "rider@example.com", active: true }], {
+      sessionsByEmail: new Map([["rider@example.com", ["sess-old"]]]),
+      usersByEmail: new Map([["rider@example.com", "user-rider"]]),
+    });
+
+    await deactivateMember("rider@example.com", {
+      readSession: adminSession,
+      memberStore: activeStore,
+      allowlisted: "keeper@example.com",
+      store,
+    });
+    await expect(
+      addMember("rider@example.com", {
+        readSession: adminSession,
+        memberStore: activeStore,
+        allowlisted: "keeper@example.com",
+        store,
+      }),
+    ).resolves.toEqual({ status: "reactivated", email: "rider@example.com" });
+
+    expect(store.rows.get("rider@example.com")?.active).toBe(true);
+    expect(store.usersByEmail.get("rider@example.com")).toBe("user-rider");
+    await expect(
+      requireMember(async () => ({ email: "rider@example.com", userId: "user-rider" }), {
+        isActive: async (email) => store.rows.get(email)?.active === true,
+      }),
+    ).resolves.toEqual({ email: "rider@example.com", userId: "user-rider" });
+  });
+
   test("refuses deactivating the admin email even when the UI is bypassed", async () => {
-    const store = memoryStore([{ email: "keeper@example.com", active: true }]);
+    const store = memoryStore([{ email: "keeper@example.com", active: true }], {
+      sessionsByEmail: new Map([["keeper@example.com", ["sess-admin"]]]),
+    });
     await expect(
       deactivateMember("keeper@example.com", {
         readSession: adminSession,
@@ -181,6 +312,7 @@ describe("deactivateMember", () => {
       message: "The admin email cannot be removed from the list.",
     });
     expect(store.rows.get("keeper@example.com")?.active).toBe(true);
+    expect(store.sessionsByEmail.get("keeper@example.com")).toEqual(["sess-admin"]);
   });
 
   test("reports a missing address without writing", async () => {
@@ -196,5 +328,21 @@ describe("deactivateMember", () => {
       status: "missing",
       message: "That email is not on the list.",
     });
+  });
+
+  test("db deactivate commits membership flip and session delete together and never deletes the user", () => {
+    expect(source).toContain("transaction");
+    expect(source).toContain(".delete(session)");
+    expect(source).toContain("eq(session.userId, userId)");
+    expect(source).not.toMatch(/\.delete\(\s*user\s*\)/);
+    expect(source).toContain("active: false");
+  });
+
+  test("cookie cache stays off so membership is re-checked from Postgres", () => {
+    const security = authSecurityOptions({
+      NODE_ENV: "test",
+      BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret",
+    });
+    expect(security.session.cookieCache.enabled).toBe(false);
   });
 });
