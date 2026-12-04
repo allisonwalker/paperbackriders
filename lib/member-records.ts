@@ -1,0 +1,146 @@
+import { asc, eq } from "drizzle-orm";
+import { isRecordKeeperEmail, normalizeEmail } from "./auth-policy";
+import { getDb } from "./db/client";
+import { members } from "./db/schema";
+import { requireAdmin, type MemberIdentity, type MemberStore, type SessionUser } from "./members";
+
+/**
+ * Admin-only email list reads and writes. requireAdmin runs inside each
+ * function. Session deletion on deactivate is a separate story.
+ */
+
+export type MemberRow = {
+  email: string;
+  active: boolean;
+};
+
+export type MemberListStore = {
+  list(): Promise<MemberRow[]>;
+  find(email: string): Promise<MemberRow | null>;
+  insertActive(email: string, now: Date): Promise<void>;
+  setActive(email: string, active: boolean, now: Date): Promise<void>;
+};
+
+export type MemberWriteOptions = {
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
+  allowlisted?: string | null | undefined;
+  store?: MemberListStore;
+  now?: Date;
+};
+
+export type ListMembersResult =
+  | { status: "ready"; members: MemberRow[] }
+  | { status: "error" };
+
+export type AddMemberResult =
+  | { status: "added"; email: string }
+  | { status: "reactivated"; email: string }
+  | { status: "already-active"; email: string }
+  | { status: "invalid"; message: string }
+  | { status: "error" };
+
+export type DeactivateMemberResult =
+  | { status: "deactivated"; email: string }
+  | { status: "already-inactive"; email: string }
+  | { status: "refused"; message: string }
+  | { status: "missing"; message: string }
+  | { status: "invalid"; message: string }
+  | { status: "error" };
+
+const INVALID_EMAIL = "Enter an email address.";
+const ADMIN_REFUSED = "The admin email cannot be removed from the list.";
+const MISSING_MEMBER = "That email is not on the list.";
+
+export async function listMembers(options?: MemberWriteOptions): Promise<ListMembersResult> {
+  await requireAdmin(options?.readSession, options?.memberStore, options?.allowlisted);
+  const store = options?.store ?? dbMemberListStore();
+  try {
+    const rows = await store.list();
+    return { status: "ready", members: rows };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+export async function addMember(rawEmail: unknown, options?: MemberWriteOptions): Promise<AddMemberResult> {
+  await requireAdmin(options?.readSession, options?.memberStore, options?.allowlisted);
+  const email = normalizeEmail(typeof rawEmail === "string" ? rawEmail : null);
+  if (!email) return { status: "invalid", message: INVALID_EMAIL };
+
+  const store = options?.store ?? dbMemberListStore();
+  const now = options?.now ?? new Date();
+  try {
+    const existing = await store.find(email);
+    if (existing?.active) return { status: "already-active", email };
+    if (existing) {
+      await store.setActive(email, true, now);
+      return { status: "reactivated", email };
+    }
+    await store.insertActive(email, now);
+    return { status: "added", email };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+export async function deactivateMember(
+  rawEmail: unknown,
+  options?: MemberWriteOptions,
+): Promise<DeactivateMemberResult> {
+  const admin = await requireAdmin(options?.readSession, options?.memberStore, options?.allowlisted);
+  const email = normalizeEmail(typeof rawEmail === "string" ? rawEmail : null);
+  if (!email) return { status: "invalid", message: INVALID_EMAIL };
+
+  const allowlisted = options?.allowlisted ?? process.env.RECORD_KEEPER_EMAIL;
+  if (isRecordKeeperEmail(email, allowlisted) || email === admin.email) {
+    return { status: "refused", message: ADMIN_REFUSED };
+  }
+
+  const store = options?.store ?? dbMemberListStore();
+  const now = options?.now ?? new Date();
+  try {
+    const existing = await store.find(email);
+    if (!existing) return { status: "missing", message: MISSING_MEMBER };
+    if (!existing.active) return { status: "already-inactive", email };
+    await store.setActive(email, false, now);
+    return { status: "deactivated", email };
+  } catch {
+    return { status: "error" };
+  }
+}
+
+export function dbMemberListStore(): MemberListStore {
+  return {
+    async list() {
+      return getDb()
+        .select({ email: members.email, active: members.active })
+        .from(members)
+        .orderBy(asc(members.email));
+    },
+    async find(email) {
+      const rows = await getDb()
+        .select({ email: members.email, active: members.active })
+        .from(members)
+        .where(eq(members.email, email))
+        .limit(1);
+      return rows[0] ?? null;
+    },
+    async insertActive(email, now) {
+      await getDb().insert(members).values({
+        email,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      });
+    },
+    async setActive(email, active, now) {
+      await getDb()
+        .update(members)
+        .set({ active, updatedAt: now })
+        .where(eq(members.email, email));
+    },
+  };
+}
+
+export type { MemberIdentity };

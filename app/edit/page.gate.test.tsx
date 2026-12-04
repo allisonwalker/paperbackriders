@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 vi.mock("next/server", () => ({
   connection: vi.fn(async () => undefined),
@@ -26,15 +26,36 @@ vi.mock("@/lib/visit-records", () => ({
   loadVenueName: vi.fn(),
 }));
 
+vi.mock("@/lib/member-records", () => ({
+  listMembers: vi.fn(),
+}));
+
 import { requireClubMember } from "@/lib/club-gate";
 import { loadEditorMeeting } from "@/lib/meeting";
+import { listMembers } from "@/lib/member-records";
 import { loadEditorPicks } from "@/lib/picks";
 import { loadVenueName } from "@/lib/visit-records";
 import EditPage from "./page";
 
 describe("edit route gate", () => {
+  const previousAllowlist = process.env.RECORD_KEEPER_EMAIL;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    process.env.RECORD_KEEPER_EMAIL = "keeper@example.com";
+    vi.mocked(loadEditorPicks).mockResolvedValue({ status: "ready", picks: [] });
+    vi.mocked(loadEditorMeeting).mockResolvedValue({ status: "empty" });
+    vi.mocked(loadVenueName).mockResolvedValue({
+      status: "ready",
+      enteredName: null,
+      placeLabel: null,
+    });
+    vi.mocked(listMembers).mockResolvedValue({ status: "ready", members: [] });
+  });
+
+  afterEach(() => {
+    if (previousAllowlist === undefined) delete process.env.RECORD_KEEPER_EMAIL;
+    else process.env.RECORD_KEEPER_EMAIL = previousAllowlist;
   });
 
   test("confirms membership before editor queries and does not use readEditAccess", () => {
@@ -45,13 +66,13 @@ describe("edit route gate", () => {
     expect(source).not.toContain("SignInForm");
   });
 
-  test("does not load the membership email list into the page response", () => {
+  test("loads the membership email list only on the admin path via listMembers", () => {
     const page = readFileSync(path.join(import.meta.dirname, "page.tsx"), "utf8");
-    const screen = readFileSync(path.join(import.meta.dirname, "edit-screen.tsx"), "utf8");
-    expect(page).not.toMatch(/requireAdmin|from ["']@\/lib\/db\/schema["']|members\b/);
-    expect(page).not.toContain("loadMembers");
-    expect(screen).not.toMatch(/requireAdmin|members\.email|email list/i);
-    expect(screen).not.toContain("loadMembers");
+    expect(page).toContain("listMembers");
+    expect(page).toContain("canManageMembers");
+    expect(page).toContain("isRecordKeeperEmail");
+    expect(page).not.toMatch(/from ["']@\/lib\/db\/schema["']/);
+    expect(page).toContain('canManageMembers ? loadAdminMemberList() : Promise.resolve(null)');
   });
 
   test("redirects to login before querying when membership fails", async () => {
@@ -65,5 +86,33 @@ describe("edit route gate", () => {
     expect(loadEditorPicks).not.toHaveBeenCalled();
     expect(loadEditorMeeting).not.toHaveBeenCalled();
     expect(loadVenueName).not.toHaveBeenCalled();
+    expect(listMembers).not.toHaveBeenCalled();
+  });
+
+  test("does not query the email list for a non-admin member, even on tab=members", async () => {
+    vi.mocked(requireClubMember).mockResolvedValue({
+      email: "member@example.com",
+      userId: "user-1",
+    });
+
+    await EditPage({ searchParams: Promise.resolve({ tab: "members" }) });
+
+    expect(listMembers).not.toHaveBeenCalled();
+    expect(loadEditorPicks).toHaveBeenCalled();
+  });
+
+  test("queries the email list for the admin through listMembers", async () => {
+    vi.mocked(requireClubMember).mockResolvedValue({
+      email: "keeper@example.com",
+      userId: "admin-1",
+    });
+    vi.mocked(listMembers).mockResolvedValue({
+      status: "ready",
+      members: [{ email: "rider@example.com", active: true }],
+    });
+
+    await EditPage({ searchParams: Promise.resolve({}) });
+
+    expect(listMembers).toHaveBeenCalledTimes(1);
   });
 });

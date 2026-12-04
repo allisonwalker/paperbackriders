@@ -10,9 +10,11 @@ import { DEFAULT_MEETING_TIME } from "@/lib/meeting-input";
 import type { EditorPicksState, PickRecord } from "@/lib/picks";
 import { monthInputValue, storedBookLookup } from "@/lib/validation";
 import type { VenueNameState } from "@/lib/visit-records";
+import type { MemberRow } from "@/lib/member-records";
 import {
   editorQueryFromSearch,
   MEETING_TAB_HREF,
+  MEMBERS_TAB_HREF,
   noticeForTab,
   picksTabHref,
   readEditorQuery,
@@ -21,6 +23,7 @@ import {
 } from "./editor-query";
 import { signOutRecordKeeper } from "./actions";
 import { MeetingForm } from "./meeting-form";
+import { MemberListSection } from "./member-form";
 import { PlaceFinder } from "./place-form";
 import { DeletePickForm, PickForm, type PickFormValues } from "./pick-form";
 import { VenueForm, type VenueFormValues } from "./venue-form";
@@ -42,6 +45,8 @@ type EditScreenProps =
       meeting: EditorMeetingState;
       venue: VenueNameState | null;
       tab?: EditorTab;
+      /** Admin-only. Null means the signed-in member is not the admin. */
+      memberList?: MemberRow[] | "error" | null;
     };
 
 export function EditScreen(props: EditScreenProps) {
@@ -95,6 +100,7 @@ function EditorBody(props: EditScreenProps) {
       meeting={props.meeting}
       venue={props.venue}
       tab={tab}
+      memberList={props.memberList ?? null}
     />
   );
 }
@@ -122,6 +128,7 @@ function SignedIn({
   meeting,
   venue,
   tab: initialTab,
+  memberList,
 }: {
   email: string;
   records: EditorPicksState;
@@ -133,9 +140,11 @@ function SignedIn({
   meeting: EditorMeetingState;
   venue: VenueNameState | null;
   tab: EditorTab;
+  memberList: MemberRow[] | "error" | null;
 }) {
+  const canManageMembers = memberList !== null;
   const [view, setView] = useState({ tab: initialTab, notice: initialNotice });
-  const tab = view.tab;
+  const tab = view.tab === "members" && !canManageMembers ? "picks" : view.tab;
   const notice = noticeForTab(tab, view.notice);
   const selected =
     records.status === "ready" && selectedMonth
@@ -151,11 +160,14 @@ function SignedIn({
     function onPop() {
       if (window.location.pathname !== "/edit") return;
       const next = readEditorQuery(editorQueryFromSearch(window.location.search));
-      setView({ tab: next.tab, notice: next.notice });
+      setView({
+        tab: next.tab === "members" && !canManageMembers ? "picks" : next.tab,
+        notice: next.notice,
+      });
     }
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  }, [canManageMembers]);
 
   function chooseTab(event: MouseEvent<HTMLAnchorElement>, next: EditorTab) {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -198,6 +210,15 @@ function SignedIn({
         >
           Next meeting
         </a>
+        {canManageMembers ? (
+          <a
+            href={MEMBERS_TAB_HREF}
+            aria-current={tab === "members" ? "page" : undefined}
+            onClick={(event) => chooseTab(event, "members")}
+          >
+            Members
+          </a>
+        ) : null}
       </nav>
       {tab === "meeting" ? (
         <MeetingSection
@@ -207,6 +228,14 @@ function SignedIn({
           currentMonth={currentMonth}
           returnMonth={selected?.month ?? null}
           notice={notice}
+        />
+      ) : tab === "members" && memberList !== null ? (
+        <MemberListSection
+          members={memberList}
+          adminEmail={email}
+          notice={
+            notice === "member-saved" ? "saved" : notice === "member-removed" ? "removed" : null
+          }
         />
       ) : (
         <div className="editor-pick">
@@ -449,6 +478,9 @@ function noticeText(notice: EditorNotice): string {
   if (notice === "venue") return "Venue name saved.";
   if (notice === "place") return "Place confirmed. Anyone with the link can see this pin.";
   if (notice === "place-cleared") return "Confirmed place cleared. The venue name is still saved, and there is no pin.";
+  if (notice === "member-saved") return "Email saved on the list.";
+  if (notice === "member-removed") return "Email marked inactive.";
+  if (notice === "meeting") return "The next meeting is saved.";
   return "Deleted.";
 }
 

@@ -7,9 +7,11 @@ export type EditorNotice =
   | "meeting"
   | "venue"
   | "place"
-  | "place-cleared";
+  | "place-cleared"
+  | "member-saved"
+  | "member-removed";
 
-export type EditorTab = "picks" | "meeting";
+export type EditorTab = "picks" | "meeting" | "members";
 
 export type EditorQuery = {
   month?: string | string[];
@@ -18,10 +20,12 @@ export type EditorQuery = {
   meeting?: string | string[];
   venue?: string | string[];
   place?: string | string[];
+  member?: string | string[];
   tab?: string | string[];
 };
 
 export const MEETING_TAB_HREF = "/edit?tab=meeting";
+export const MEMBERS_TAB_HREF = "/edit?tab=members";
 
 export function readEditorQuery(query: EditorQuery): {
   selectedMonth: string | null;
@@ -37,14 +41,25 @@ export function readEditorQuery(query: EditorQuery): {
 }
 
 export function editorTab(value: string | null): EditorTab {
-  return value === "meeting" ? "meeting" : "picks";
+  if (value === "meeting") return "meeting";
+  if (value === "members") return "members";
+  return "picks";
 }
 
 export function noticeForTab(tab: EditorTab, notice: EditorNotice | null): EditorNotice | null {
   if (notice === null) return null;
   const onMeeting = notice === "meeting";
+  const onMembers = notice === "member-saved" || notice === "member-removed";
   if (tab === "meeting") return onMeeting ? notice : null;
-  return onMeeting ? null : notice;
+  if (tab === "members") return onMembers ? notice : null;
+  if (onMeeting || onMembers) return null;
+  return notice;
+}
+
+/** Non-admins asking for the members tab still get the records they may edit. */
+export function visibleEditorTab(tab: EditorTab, canManageMembers: boolean): EditorTab {
+  if (tab === "members" && !canManageMembers) return "picks";
+  return tab;
 }
 
 export function picksTabHref(month: string | null): string {
@@ -55,7 +70,7 @@ export function picksTabHref(month: string | null): string {
 export function editorQueryFromSearch(search: string): EditorQuery {
   const params = new URLSearchParams(search);
   const query: EditorQuery = {};
-  for (const key of ["month", "saved", "deleted", "meeting", "venue", "place", "tab"] as const) {
+  for (const key of ["month", "saved", "deleted", "meeting", "venue", "place", "member", "tab"] as const) {
     const value = params.get(key);
     if (value !== null) query[key] = value;
   }
@@ -68,6 +83,7 @@ function rawNotice(query: EditorQuery): EditorNotice | null {
   const meeting = firstQuery(query.meeting);
   const venue = firstQuery(query.venue);
   const place = firstQuery(query.place);
+  const member = firstQuery(query.member);
   if (saved === "cover") return "saved-without-cover";
   if (saved === "1") return "saved";
   if (deleted === "1") return "deleted";
@@ -75,6 +91,8 @@ function rawNotice(query: EditorQuery): EditorNotice | null {
   if (venue === "1") return "venue";
   if (place === "1") return "place";
   if (place === "cleared") return "place-cleared";
+  if (member === "1") return "member-saved";
+  if (member === "removed") return "member-removed";
   return null;
 }
 

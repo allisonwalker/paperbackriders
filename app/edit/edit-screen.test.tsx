@@ -138,6 +138,7 @@ describe("edit screen", () => {
     expect(html).toContain("this is not a map pin");
     expect(html).toContain(">Picks<");
     expect(html).toContain("Next meeting");
+    expect(html).not.toContain(">Members<");
     expect(html).not.toContain("public-nav");
     expect(html).not.toContain(">Catalog<");
     expect(html).not.toContain(">Analytics<");
@@ -602,7 +603,9 @@ describe("edit screen", () => {
     const page = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
     const screenSource = readFileSync(new URL("./edit-screen.tsx", import.meta.url), "utf8");
     expect(page).toContain("requireClubMember(\"/edit\")");
-    expect(page).toMatch(/const \[records, meeting, venue\] = await Promise\.all\(\[\s*loadEditorPicks\(\),\s*loadEditorMeeting\(/);
+    expect(page).toMatch(
+      /const \[records, meeting, venue, memberList\] = await Promise\.all\(\[\s*loadEditorPicks\(\),\s*loadEditorMeeting\(/,
+    );
     expect(page.indexOf("requireClubMember")).toBeLessThan(page.indexOf("loadEditorPicks"));
     expect(screenSource).toContain("history.pushState");
     expect(screenSource).not.toMatch(/router\.(push|replace)/);
@@ -624,5 +627,50 @@ describe("edit screen", () => {
     expect(html).not.toContain('name="enteredName"');
     expect(html).not.toContain("Find this place");
     expect(html).toContain("Save month");
+  });
+
+  test("only the admin sees the Members tab and email list", () => {
+    const member = renderToStaticMarkup(
+      <EditScreen
+        access={{ status: "signed-in", email: "member@example.com" }}
+        {...editor}
+        selectedMonth="2026-11-01"
+        memberList={null}
+        tab="members"
+      />,
+    );
+    expect(member).toContain("Month\u2019s pick");
+    expect(member).toContain("Save month");
+    expect(member).not.toContain(">Members<");
+    expect(member).not.toContain('href="/edit?tab=members"');
+    expect(member).not.toContain("Add an email");
+    expect(member).not.toContain("rider@example.com");
+    expect(member).not.toContain("Club emails");
+
+    const admin = renderToStaticMarkup(
+      <EditScreen
+        access={{ status: "signed-in", email: "keeper@example.com" }}
+        {...editor}
+        selectedMonth={null}
+        tab="members"
+        memberList={[
+          { email: "keeper@example.com", active: true },
+          { email: "rider@example.com", active: true },
+          { email: "gone@example.com", active: false },
+        ]}
+        notice="member-saved"
+      />,
+    );
+    expect(admin).toContain(">Members<");
+    expect(admin).toContain('href="/edit?tab=members"');
+    expect(admin).toContain("Add an email");
+    expect(admin).toContain("rider@example.com");
+    expect(admin).toContain("gone@example.com");
+    expect(admin).toContain("Inactive");
+    expect(admin).toContain("Email saved on the list.");
+    expect(admin).toContain(">Remove<");
+    expect(admin.match(/>Remove</g)).toHaveLength(1);
+    expect(admin).not.toContain("Save month");
+    expect(admin.match(/name="email"/g)?.length).toBeGreaterThanOrEqual(2);
   });
 });
