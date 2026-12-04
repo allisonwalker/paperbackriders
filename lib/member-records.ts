@@ -92,12 +92,15 @@ export async function deactivateMember(
   rawEmail: unknown,
   options?: MemberWriteOptions,
 ): Promise<DeactivateMemberResult> {
-  const admin = await requireAdmin(options?.readSession, options?.memberStore, options?.allowlisted);
+  await requireAdmin(options?.readSession, options?.memberStore, options?.allowlisted);
   const email = normalizeEmail(typeof rawEmail === "string" ? rawEmail : null);
   if (!email) return { status: "invalid", message: INVALID_EMAIL };
 
+  // Architecture: refuse RECORD_KEEPER_EMAIL inside the write. Hiding the
+  // admin row in the form is not enough — a crafted submit must still fail
+  // and leave the only admin row active.
   const allowlisted = options?.allowlisted ?? process.env.RECORD_KEEPER_EMAIL;
-  if (isRecordKeeperEmail(email, allowlisted) || email === admin.email) {
+  if (isRecordKeeperEmail(email, allowlisted)) {
     return { status: "refused", message: ADMIN_REFUSED };
   }
 

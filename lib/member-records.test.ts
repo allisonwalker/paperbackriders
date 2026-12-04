@@ -296,12 +296,39 @@ describe("deactivateMember", () => {
     ).resolves.toEqual({ email: "rider@example.com", userId: "user-rider" });
   });
 
-  test("refuses deactivating the admin email even when the UI is bypassed", async () => {
+  test("refuses deactivating RECORD_KEEPER_EMAIL even when the UI is bypassed", async () => {
     const store = memoryStore([{ email: "keeper@example.com", active: true }], {
       sessionsByEmail: new Map([["keeper@example.com", ["sess-admin"]]]),
     });
+    let deactivateCalls = 0;
+    const guarded: MemberListStore = {
+      ...store,
+      async deactivate(email, now) {
+        deactivateCalls += 1;
+        return store.deactivate(email, now);
+      },
+    };
+
     await expect(
       deactivateMember("keeper@example.com", {
+        readSession: adminSession,
+        memberStore: activeStore,
+        allowlisted: "keeper@example.com",
+        store: guarded,
+      }),
+    ).resolves.toEqual({
+      status: "refused",
+      message: "The admin email cannot be removed from the list.",
+    });
+    expect(store.rows.get("keeper@example.com")?.active).toBe(true);
+    expect(store.sessionsByEmail.get("keeper@example.com")).toEqual(["sess-admin"]);
+    expect(deactivateCalls).toBe(0);
+  });
+
+  test("refuses the admin address after normalizing case and whitespace", async () => {
+    const store = memoryStore([{ email: "keeper@example.com", active: true }]);
+    await expect(
+      deactivateMember("  Keeper@Example.com ", {
         readSession: adminSession,
         memberStore: activeStore,
         allowlisted: "keeper@example.com",
@@ -312,7 +339,30 @@ describe("deactivateMember", () => {
       message: "The admin email cannot be removed from the list.",
     });
     expect(store.rows.get("keeper@example.com")?.active).toBe(true);
-    expect(store.sessionsByEmail.get("keeper@example.com")).toEqual(["sess-admin"]);
+  });
+
+  test("still deactivates other member emails after an admin refusal check", async () => {
+    const store = memoryStore([
+      { email: "keeper@example.com", active: true },
+      { email: "rider@example.com", active: true },
+    ]);
+    await expect(
+      deactivateMember("rider@example.com", {
+        readSession: adminSession,
+        memberStore: activeStore,
+        allowlisted: "keeper@example.com",
+        store,
+      }),
+    ).resolves.toEqual({ status: "deactivated", email: "rider@example.com" });
+    expect(store.rows.get("rider@example.com")?.active).toBe(false);
+    expect(store.rows.get("keeper@example.com")?.active).toBe(true);
+  });
+
+  test("admin refusal is a server check next to requireAdmin, not only UI", () => {
+    expect(source).toContain("await requireAdmin(");
+    expect(source).toContain("isRecordKeeperEmail(email, allowlisted)");
+    expect(source).toContain("The admin email cannot be removed from the list.");
+    expect(source).toMatch(/if \(isRecordKeeperEmail\(email, allowlisted\)\) \{\s*return \{ status: "refused"/);
   });
 
   test("reports a missing address without writing", async () => {
