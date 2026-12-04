@@ -3,7 +3,7 @@
 import { redirect } from "next/navigation";
 import { saveMeeting, skipCurrentMeeting } from "@/lib/meeting-records";
 import { meetingInputFromForm, meetingSavedHref, type MeetingErrors } from "@/lib/meeting-input";
-import { RecordKeeperRequiredError } from "@/lib/record-keeper";
+import { MemberRequiredError } from "@/lib/members";
 
 export type MeetingFormState = {
   status: "idle" | "invalid" | "forbidden" | "error";
@@ -11,7 +11,7 @@ export type MeetingFormState = {
   errors?: MeetingErrors;
 };
 
-const SIGN_IN_REQUIRED = "You need to be signed in as the record keeper.";
+const SIGN_IN_REQUIRED = "You need to be signed in as a club member.";
 const SAVE_FAILED = "The meeting could not be saved.";
 
 export async function saveNextMeeting(_previous: MeetingFormState, formData: FormData): Promise<MeetingFormState> {
@@ -30,7 +30,7 @@ async function runSave(formData: FormData): Promise<{ status: "saved" } | Meetin
     if (result.status === "invalid") return { status: "invalid", errors: result.errors };
     return { status: "error", message: SAVE_FAILED };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) {
+    if (error instanceof MemberRequiredError) {
       return { status: "forbidden", message: SIGN_IN_REQUIRED };
     }
     throw error;
@@ -45,7 +45,7 @@ export async function skipNextMeeting(formData: FormData): Promise<void> {
       redirect(meetingSavedHref(formData.get("returnMonth")));
     }
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) {
+    if (error instanceof MemberRequiredError) {
       redirect("/edit");
     }
     throw error;

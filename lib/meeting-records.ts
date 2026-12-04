@@ -5,11 +5,11 @@ import { getDb } from "./db/client";
 import { meetings, picks } from "./db/schema";
 import { loadMeetingAnchor, rememberHappenedMeeting } from "./meeting-settlement";
 import { parseMeetingInput, type MeetingDraft, type MeetingErrors, type MeetingInput } from "./meeting-input";
-import { requireRecordKeeper, RecordKeeperRequiredError, type SessionEmail } from "./record-keeper";
+import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "./members";
 
 /**
  * Replace the single next meeting.
- * Reads stay in meeting.ts. This function calls requireRecordKeeper before it
+ * Reads stay in meeting.ts. This function calls requireMember before it
  * touches a row. A second save updates that same row. Past meetings are not stored.
  */
 
@@ -47,8 +47,8 @@ export type SkipStore = {
 };
 
 export type MeetingWriteOptions = {
-  readSession?: () => Promise<SessionEmail | null>;
-  allowlisted?: string | null;
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
   store?: MeetingStore;
   timeZone?: string;
 };
@@ -59,7 +59,7 @@ export type SaveMeetingResult =
   | { status: "error" };
 
 export async function saveMeeting(input: MeetingInput, options?: MeetingWriteOptions): Promise<SaveMeetingResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
 
   const parsed = parseMeetingInput(input, options?.timeZone ?? clubTimeZone());
   if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
@@ -78,7 +78,7 @@ export async function saveMeeting(input: MeetingInput, options?: MeetingWriteOpt
       place: meeting.place,
     };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     if (postgresCode(error) === "23503") return { status: "invalid", errors: { pick: "Choose a stored pick." } };
     logMeetingWriteFailure(error, pickId);
     return { status: "error" };
@@ -134,7 +134,7 @@ function defaultStore(): MeetingStore {
 export async function skipCurrentMeeting(
   options?: Omit<MeetingWriteOptions, "store"> & { now?: Date; store?: SkipStore },
 ): Promise<{ status: "skipped" } | { status: "invalid" } | { status: "error" }> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
   const now = options?.now ?? new Date();
   const timeZone = options?.timeZone ?? clubTimeZone();
   const store = options?.store ?? defaultSkipStore();
@@ -163,7 +163,7 @@ export async function skipCurrentMeeting(
     await store.moveMeeting(next.id, updatedAt);
     return { status: "skipped" };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     logMeetingWriteFailure(error);
     return { status: "error" };
   }

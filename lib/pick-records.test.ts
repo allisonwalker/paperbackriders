@@ -10,7 +10,7 @@ import {
   type PickStore,
   type StoredPick,
 } from "./pick-records";
-import { RecordKeeperRequiredError } from "./record-keeper";
+import { MemberRequiredError } from "./members";
 import type { PickDraft } from "./validation";
 
 const root = path.resolve(import.meta.dirname, "..");
@@ -106,24 +106,33 @@ function explodingStore(): PickStore {
   return { findByMonth: fail, insert: fail, update: fail, deleteIfUnreferenced: fail };
 }
 
-const keeper = async () => ({ email: "keeper@example.com" });
-const stranger = async () => ({ email: "member@example.com" });
+const member = async () => ({ email: "member@example.com", userId: "user-1" });
 const nobody = async () => null;
+const activeMembers = { isActive: async () => true };
+const inactiveMembers = { isActive: async () => false };
 
-function options(store: PickStore, readSession: typeof keeper | typeof stranger | typeof nobody = keeper) {
-  return { store, readSession, allowlisted: "keeper@example.com" };
+function options(
+  store: PickStore,
+  readSession: typeof member | typeof nobody = member,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
+) {
+  return { store, readSession, memberStore };
 }
 
-describe("record keeper writes", () => {
-  test("a caller who is not the record keeper cannot insert, update, or delete", async () => {
+describe("member writes", () => {
+  test("a caller without an active membership cannot insert, update, or delete", async () => {
     const memory = memoryStore();
-    const denied = [options(explodingStore(), nobody), options(explodingStore(), stranger)];
+    const denied = [
+      options(explodingStore(), nobody),
+      options(explodingStore(), member, inactiveMembers),
+      options(explodingStore(), async () => ({ email: "member@example.com", userId: "" }), activeMembers),
+    ];
 
     for (const opts of denied) {
-      await expect(insertPick(book(), opts)).rejects.toBeInstanceOf(RecordKeeperRequiredError);
-      await expect(updatePick(book(), opts)).rejects.toBeInstanceOf(RecordKeeperRequiredError);
-      await expect(deletePick({ month: "2026-11" }, opts)).rejects.toBeInstanceOf(RecordKeeperRequiredError);
-      await expect(savePick(book(), opts)).rejects.toBeInstanceOf(RecordKeeperRequiredError);
+      await expect(insertPick(book(), opts)).rejects.toBeInstanceOf(MemberRequiredError);
+      await expect(updatePick(book(), opts)).rejects.toBeInstanceOf(MemberRequiredError);
+      await expect(deletePick({ month: "2026-11" }, opts)).rejects.toBeInstanceOf(MemberRequiredError);
+      await expect(savePick(book(), opts)).rejects.toBeInstanceOf(MemberRequiredError);
     }
 
     expect(memory.calls).toEqual({ insert: 0, update: 0, delete: 0, find: 0 });
@@ -149,10 +158,10 @@ describe("record keeper writes", () => {
     }
   });
 
-  test("each write function calls requireRecordKeeper", () => {
+  test("each write function calls requireMember", () => {
     const source = readFileSync(path.join(root, "lib/pick-records.ts"), "utf8");
     for (const name of ["insertPick", "updatePick", "deletePick", "savePick"]) {
-      expect(functionBody(source, name)).toContain("requireRecordKeeper(");
+      expect(functionBody(source, name)).toContain("requireMember(");
     }
   });
 
@@ -444,7 +453,7 @@ describe("this story does not call a catalog", () => {
     expect(form).not.toMatch(/alsoTitle|alsoAuthor|also_title|also_author/);
     expect(actions).toContain("savePick");
     expect(actions).toContain("deletePick");
-    expect(actions).toContain("RecordKeeperRequiredError");
+    expect(actions).toContain("MemberRequiredError");
     expect(actions).toContain("redirect(");
     expect(actions).not.toContain("getDb(");
     expect(actions).not.toContain(".insert(");

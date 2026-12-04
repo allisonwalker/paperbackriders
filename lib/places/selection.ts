@@ -2,12 +2,12 @@ import { eq } from "drizzle-orm";
 import { normalizeMonth } from "../validation";
 import { getDb } from "../db/client";
 import { picks, places, visits } from "../db/schema";
-import { requireRecordKeeper, RecordKeeperRequiredError, type SessionEmail } from "../record-keeper";
+import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "../members";
 import { verifyPlaceCandidate, type PlaceCandidateClaims } from "./candidate";
 
 /**
  * Confirming or clearing the real place for one club month.
- * requireRecordKeeper runs inside each write. A place row is written only from a candidate the server signed.
+ * requireMember runs inside each write. A place row is written only from a candidate the server signed.
  * Clearing place_id leaves the venue name in place and does not delete the place row.
  */
 
@@ -33,8 +33,8 @@ export type PlaceSelectionStore = {
 };
 
 export type PlaceSelectionOptions = {
-  readSession?: () => Promise<SessionEmail | null>;
-  allowlisted?: string | null;
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
   store?: PlaceSelectionStore;
   secret?: string;
   now?: () => number;
@@ -59,7 +59,7 @@ export async function confirmPlaceSelection(
   input: { month: unknown; token: unknown },
   options?: PlaceSelectionOptions,
 ): Promise<ConfirmPlaceResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
 
   const month = normalizeMonth(input.month);
   if (!month) return { status: "missing" };
@@ -85,7 +85,7 @@ export async function confirmPlaceSelection(
     if (!saved) return { status: "missing" };
     return { status: "saved", month, placeId: saved.placeId };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     logPlaceWriteFailure("confirming a place failed", error, pickId);
     return { status: "error" };
   }
@@ -95,7 +95,7 @@ export async function clearPlaceSelection(
   input: { month: unknown },
   options?: PlaceSelectionOptions,
 ): Promise<ClearPlaceResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
 
   const month = normalizeMonth(input.month);
   if (!month) return { status: "missing" };
@@ -110,7 +110,7 @@ export async function clearPlaceSelection(
     if (!cleared) return { status: "missing" };
     return { status: "cleared", month };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     logPlaceWriteFailure("clearing a place failed", error, pickId);
     return { status: "error" };
   }

@@ -45,6 +45,15 @@ describe("edit route gate", () => {
     expect(source).not.toContain("SignInForm");
   });
 
+  test("does not load the membership email list into the page response", () => {
+    const page = readFileSync(path.join(import.meta.dirname, "page.tsx"), "utf8");
+    const screen = readFileSync(path.join(import.meta.dirname, "edit-screen.tsx"), "utf8");
+    expect(page).not.toMatch(/requireAdmin|from ["']@\/lib\/db\/schema["']|members\b/);
+    expect(page).not.toContain("loadMembers");
+    expect(screen).not.toMatch(/requireAdmin|members\.email|email list/i);
+    expect(screen).not.toContain("loadMembers");
+  });
+
   test("redirects to login before querying when membership fails", async () => {
     vi.mocked(requireClubMember).mockImplementation(async () => {
       throw new Error("REDIRECT:/login?next=%2Fedit");

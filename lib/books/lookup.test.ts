@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
-import { isOpenLibrarySearchUrl, searchBooksForRecordKeeper } from "./lookup";
+import { isOpenLibrarySearchUrl, searchBooksForMember } from "./lookup";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const databaseUrl = "postgres://user:password@db.example/paperback";
@@ -9,7 +9,9 @@ const authSecret = "better-auth-secret-value";
 const sessionToken = "session.token.value";
 const magicLink = "https://books.example/api/auth/magic-link/verify?token=magic-token-value";
 
-const keeper = async () => ({ email: "keeper@example.com" });
+const member = async () => ({ email: "member@example.com", userId: "user-1" });
+const activeMembers = { isActive: async () => true };
+const inactiveMembers = { isActive: async () => false };
 
 function doc(overrides: Record<string, unknown> = {}) {
   return {
@@ -43,8 +45,12 @@ function fetchSpy(response: Response | (() => Response | Promise<Response>)) {
   return { calls, fetchImpl };
 }
 
-function keeperOptions(fetchImpl: typeof fetch, readSession: typeof keeper = keeper) {
-  return { fetch: fetchImpl, readSession, allowlisted: "keeper@example.com" };
+function memberOptions(
+  fetchImpl: typeof fetch,
+  readSession: typeof member = member,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
+) {
+  return { fetch: fetchImpl, readSession, memberStore };
 }
 
 describe("Open Library search URL", () => {
@@ -80,9 +86,9 @@ describe("search results", () => {
       }),
     );
 
-    const result = await searchBooksForRecordKeeper(
+    const result = await searchBooksForMember(
       { query: "  left hand   of darkness ", kind: "book" },
-      keeperOptions(fetchImpl),
+      memberOptions(fetchImpl),
     );
 
     expect(result).toEqual({
@@ -126,7 +132,7 @@ describe("search results", () => {
     const { calls, fetchImpl } = fetchSpy(jsonResponse({ docs: [] }));
     const query = `https://evil.example/search.json?token=${sessionToken}`;
 
-    const result = await searchBooksForRecordKeeper({ query, kind: "book" }, keeperOptions(fetchImpl));
+    const result = await searchBooksForMember({ query, kind: "book" }, memberOptions(fetchImpl));
 
     expect(result).toEqual({ status: "empty" });
     expect(calls).toHaveLength(1);
@@ -145,7 +151,7 @@ describe("search results", () => {
     docs.push(doc({ key: "https://evil.example/works/OL1W", title: "Off host" }));
     const { calls, fetchImpl } = fetchSpy(jsonResponse({ docs }));
 
-    const result = await searchBooksForRecordKeeper({ query: "books", kind: "book" }, keeperOptions(fetchImpl));
+    const result = await searchBooksForMember({ query: "books", kind: "book" }, memberOptions(fetchImpl));
 
     expect(result.status).toBe("matches");
     if (result.status !== "matches") return;
@@ -168,7 +174,7 @@ describe("search results", () => {
       }),
     );
 
-    const result = await searchBooksForRecordKeeper({ query: "Dune", kind: "book" }, keeperOptions(fetchImpl));
+    const result = await searchBooksForMember({ query: "Dune", kind: "book" }, memberOptions(fetchImpl));
 
     expect(result).toEqual({
       status: "matches",
@@ -187,16 +193,16 @@ describe("search results", () => {
   });
 });
 
-describe("search does not run unless a signed-in record keeper is looking up a book", () => {
+describe("search does not run unless a signed-in member is looking up a book", () => {
   test("a prompt month does not call Open Library or read the session", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const readSession = vi.fn(async () => {
       throw new Error(databaseUrl);
     });
 
-    const result = await searchBooksForRecordKeeper(
+    const result = await searchBooksForMember(
       { query: "Dune", kind: "prompt" },
-      { fetch: fetchImpl, readSession, allowlisted: "keeper@example.com" },
+      { fetch: fetchImpl, readSession, memberStore: activeMembers },
     );
 
     expect(result).toEqual({ status: "skipped" });
@@ -204,12 +210,17 @@ describe("search does not run unless a signed-in record keeper is looking up a b
     expect(readSession).not.toHaveBeenCalled();
   });
 
-  test("a stranger and a signed-out caller cannot search", async () => {
-    for (const readSession of [async () => null, async () => ({ email: "member@example.com" })]) {
+  test("a signed-out or inactive member cannot search", async () => {
+    const cases = [
+      { readSession: async () => null, memberStore: activeMembers },
+      { readSession: member, memberStore: inactiveMembers },
+      { readSession: async () => ({ email: "member@example.com", userId: "" }), memberStore: activeMembers },
+    ];
+    for (const options of cases) {
       const fetchImpl = vi.fn<typeof fetch>();
-      const result = await searchBooksForRecordKeeper(
+      const result = await searchBooksForMember(
         { query: "https://evil.example", kind: "book" },
-        { fetch: fetchImpl, readSession, allowlisted: "keeper@example.com" },
+        { fetch: fetchImpl, ...options },
       );
       expect(result).toEqual({ status: "forbidden" });
       expect(fetchImpl).not.toHaveBeenCalled();
@@ -219,7 +230,7 @@ describe("search does not run unless a signed-in record keeper is looking up a b
   test("a blank or oversized query does not call Open Library", async () => {
     for (const query of ["  ", "x".repeat(201)]) {
       const fetchImpl = vi.fn<typeof fetch>();
-      const result = await searchBooksForRecordKeeper({ query, kind: "book" }, keeperOptions(fetchImpl));
+      const result = await searchBooksForMember({ query, kind: "book" }, memberOptions(fetchImpl));
       expect(result.status === "blank" || result.status === "too-long").toBe(true);
       expect(fetchImpl).not.toHaveBeenCalled();
     }
@@ -241,7 +252,7 @@ describe("a failed search stays usable and does not log secrets", () => {
       const fetchImpl = vi.fn<typeof fetch>(async () => respond());
       const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
       try {
-        const result = await searchBooksForRecordKeeper({ query: secrets, kind: "book" }, keeperOptions(fetchImpl));
+        const result = await searchBooksForMember({ query: secrets, kind: "book" }, memberOptions(fetchImpl));
         expect(result).toEqual({ status: "unavailable" });
         expect(fetchImpl).toHaveBeenCalledTimes(1);
         const logged = spy.mock.calls.flat().map((part) => JSON.stringify(part)).join(" ");
@@ -278,7 +289,7 @@ describe("where Open Library may be requested", () => {
 
     const action = readFileSync(path.join(root, "app/edit/lookup-action.ts"), "utf8");
     expect(action).toContain("use server");
-    expect(action).toContain("searchBooksForRecordKeeper");
+    expect(action).toContain("searchBooksForMember");
     expect(action).not.toMatch(/\bfetch\s*\(/);
 
     for (const file of ["app/page.tsx", "app/public-page.tsx", "lib/picks.ts", "lib/meeting.ts"]) {

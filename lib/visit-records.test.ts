@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import { meetingPins } from "./visits";
-import { RecordKeeperRequiredError } from "./record-keeper";
+import { MemberRequiredError } from "./members";
 import { loadVenueName, saveVenueName, VENUE_NAME_LIMIT, type StoredVisit, type VenueStore } from "./visit-records";
 
 const march = "2026-03-01";
@@ -41,32 +41,37 @@ function explodingStore(): VenueStore {
   return { findPickByMonth: fail, saveName: fail };
 }
 
-const keeper = async () => ({ email: "keeper@example.com" });
-const stranger = async () => ({ email: "member@example.com" });
+const member = async () => ({ email: "member@example.com", userId: "user-1" });
 const nobody = async () => null;
+const activeMembers = { isActive: async () => true };
+const inactiveMembers = { isActive: async () => false };
 
-function options(store: VenueStore, readSession: typeof keeper | typeof stranger | typeof nobody = keeper) {
-  return { store, readSession, allowlisted: "keeper@example.com" };
+function options(
+  store: VenueStore,
+  readSession: typeof member | typeof nobody = member,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
+) {
+  return { store, readSession, memberStore };
 }
 
 describe("save a venue name", () => {
-  test("a caller who is not the record keeper cannot save", async () => {
+  test("a caller without an active membership cannot save", async () => {
     await expect(
       saveVenueName({ month: march, enteredName: "The Ruby" }, options(explodingStore(), nobody)),
-    ).rejects.toBeInstanceOf(RecordKeeperRequiredError);
+    ).rejects.toBeInstanceOf(MemberRequiredError);
     await expect(
-      saveVenueName({ month: march, enteredName: "The Ruby" }, options(explodingStore(), stranger)),
-    ).rejects.toBeInstanceOf(RecordKeeperRequiredError);
+      saveVenueName({ month: march, enteredName: "The Ruby" }, options(explodingStore(), member, inactiveMembers)),
+    ).rejects.toBeInstanceOf(MemberRequiredError);
   });
 
-  test("saveVenueName checks the session, writes the name only, and does not geocode or insert a place", () => {
+  test("saveVenueName checks membership, writes the name only, and does not geocode or insert a place", () => {
     const source = readFileSync(new URL("./visit-records.ts", import.meta.url), "utf8");
     const action = readFileSync(new URL("../app/edit/venue-actions.ts", import.meta.url), "utf8");
     const form = readFileSync(new URL("../app/edit/venue-form.tsx", import.meta.url), "utf8");
     const meeting = readFileSync(new URL("./meeting-records.ts", import.meta.url), "utf8");
     const pins = readFileSync(new URL("./visits.ts", import.meta.url), "utf8");
 
-    expect(source).toContain("requireRecordKeeper(");
+    expect(source).toContain("requireMember(");
     expect(source).toContain("values({ pickId, enteredName })");
     expect(source).toContain("set: { enteredName }");
     expect(source).toContain("onConflictDoUpdate");
@@ -74,7 +79,7 @@ describe("save a venue name", () => {
     expect(source).not.toMatch(/geoapify|GEOAPIFY|nominatim|fetch\s*\(/i);
     expect(source).not.toMatch(/latitude|longitude|providerId/);
     expect(action).toContain("saveVenueName");
-    expect(action).toContain("RecordKeeperRequiredError");
+    expect(action).toContain("MemberRequiredError");
     expect(action).not.toContain("getDb(");
     expect(form).not.toContain("requireRecordKeeper");
     expect(form).not.toContain("getDb");

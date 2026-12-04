@@ -3,13 +3,13 @@ import { isMonthStart } from "./club-date";
 import { getDb } from "./db/client";
 import { picks, places, visits } from "./db/schema";
 import { PLACE_LIMIT } from "./meeting-copy";
-import { requireRecordKeeper, RecordKeeperRequiredError, type SessionEmail } from "./record-keeper";
+import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "./members";
 import { normalizeMonth } from "./validation";
 
 /**
  * The venue name stored for one club month.
  * The public pin query stays in visits.ts and never reads this name.
- * requireRecordKeeper runs inside the save, before any write.
+ * requireMember runs inside the save, before any write.
  * A save sets entered_name only. It does not insert a place or set place_id.
  * Loading a month can also return the confirmed place's label, never its coordinates.
  */
@@ -39,8 +39,8 @@ export type VenueStore = {
 };
 
 export type VenueWriteOptions = {
-  readSession?: () => Promise<SessionEmail | null>;
-  allowlisted?: string | null;
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
   store?: VenueStore;
 };
 
@@ -63,7 +63,7 @@ export type VenueNameState =
 const MISSING_MONTH = "That month is not saved.";
 
 export async function saveVenueName(input: VenueNameInput, options?: VenueWriteOptions): Promise<SaveVenueResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
 
   const parsed = parseVenueName(input);
   if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
@@ -77,7 +77,7 @@ export async function saveVenueName(input: VenueNameInput, options?: VenueWriteO
     const row = await store.saveName(pick.id, parsed.enteredName);
     return { status: "saved", id: row.id, month: parsed.month, enteredName: row.enteredName };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     if (postgresCode(error) === "23503") return { status: "missing", message: MISSING_MONTH };
     logVisitWriteFailure(error, pickId);
     return { status: "error" };

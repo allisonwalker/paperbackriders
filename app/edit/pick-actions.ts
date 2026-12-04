@@ -1,8 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { MemberRequiredError } from "@/lib/members";
 import { deletePick, savePick } from "@/lib/pick-records";
-import { RecordKeeperRequiredError } from "@/lib/record-keeper";
 import { pickInputFromForm, type FieldErrors, type PickInput } from "@/lib/validation";
 
 export type PickFormState = {
@@ -16,7 +16,7 @@ export type DeleteFormState = {
   message?: string;
 };
 
-const SIGN_IN_REQUIRED = "You need to be signed in as the record keeper.";
+const SIGN_IN_REQUIRED = "You need to be signed in as a club member.";
 const SAVE_FAILED = "That month could not be saved.";
 
 export async function saveMonthPick(_previous: PickFormState, formData: FormData): Promise<PickFormState> {
@@ -49,7 +49,7 @@ async function runSave(input: PickInput): Promise<
     if (result.status === "invalid") return { status: "invalid", errors: result.errors };
     return { status: "error", message: SAVE_FAILED };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) {
+    if (error instanceof MemberRequiredError) {
       return { status: "forbidden", message: SIGN_IN_REQUIRED };
     }
     throw error;
@@ -65,7 +65,7 @@ async function runDelete(month: FormDataEntryValue | null): Promise<
     if (result.status === "deleted") return { status: "deleted" };
     return { status: result.status, message: result.message };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) {
+    if (error instanceof MemberRequiredError) {
       return { status: "forbidden", message: SIGN_IN_REQUIRED };
     }
     throw error;

@@ -1,10 +1,10 @@
 import { OPEN_LIBRARY_COVER_HOST } from "../cover";
-import { requireRecordKeeper, RecordKeeperRequiredError, type SessionEmail } from "../record-keeper";
+import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "../members";
 import { PICK_TEXT_LIMITS, openLibraryWorkId } from "../validation";
 import { SEARCH_QUERY_MAX, canSearchKind, type BookMatch, type BookSearchState } from "./match";
 
 /**
- * Open Library search for the signed-in record keeper.
+ * Open Library search for a signed-in club member.
  * The request URL is built here. A query string never becomes the host.
  */
 
@@ -19,8 +19,8 @@ const SEARCH_FIELDS = "key,title,author_name,first_publish_year,cover_i,number_o
 const WORK_PATH = /^\/works\/(OL[1-9]\d{0,11}W)$/;
 
 export type SearchDeps = {
-  readSession?: () => Promise<SessionEmail | null>;
-  allowlisted?: string | null;
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
   fetch?: typeof fetch;
 };
 
@@ -33,16 +33,16 @@ export function isOpenLibrarySearchUrl(url: URL): boolean {
   );
 }
 
-export async function searchBooksForRecordKeeper(
+export async function searchBooksForMember(
   input: { query: unknown; kind: unknown },
   options?: SearchDeps,
 ): Promise<BookSearchState> {
   if (!canSearchKind(input.kind)) return { status: "skipped" };
 
   try {
-    await requireRecordKeeper(options?.readSession, options?.allowlisted);
+    await requireMember(options?.readSession, options?.memberStore);
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) return { status: "forbidden" };
+    if (error instanceof MemberRequiredError) return { status: "forbidden" };
     logSearchFailure();
     return { status: "unavailable" };
   }

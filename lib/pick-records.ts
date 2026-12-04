@@ -2,13 +2,13 @@ import { eq } from "drizzle-orm";
 import { isMonthStart } from "./club-date";
 import { getDb } from "./db/client";
 import { meetings, picks } from "./db/schema";
-import { requireRecordKeeper, RecordKeeperRequiredError, type SessionEmail } from "./record-keeper";
+import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "./members";
 import { normalizeMonth, parsePickForm, type FieldErrors, type PickDraft, type PickInput } from "./validation";
 
 /**
  * Insert, update, and delete for a month's pick.
  * Reads stay in picks.ts so a read cannot write. Each function below calls
- * requireRecordKeeper before it touches a row.
+ * requireMember before it touches a row.
  */
 
 export const MEETING_BLOCKS_DELETE =
@@ -37,8 +37,8 @@ export type PickStore = {
 };
 
 export type WriteOptions = {
-  readSession?: () => Promise<SessionEmail | null>;
-  allowlisted?: string | null;
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
   store?: PickStore;
 };
 
@@ -56,7 +56,7 @@ export type DeleteResult =
   | { status: "error"; message: string };
 
 export async function insertPick(input: PickInput, options?: WriteOptions): Promise<SaveResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
   const parsed = parsePickForm(input);
   if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
 
@@ -65,7 +65,7 @@ export async function insertPick(input: PickInput, options?: WriteOptions): Prom
     const row = await store.insert(parsed.draft);
     return { status: "saved", id: row.id, month: row.month, coverDropped: parsed.coverDropped };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     if (postgresCode(error) === "23505") return updatePick(input, options);
     logPickWriteFailure("inserting a pick failed", error);
     return { status: "error" };
@@ -73,7 +73,7 @@ export async function insertPick(input: PickInput, options?: WriteOptions): Prom
 }
 
 export async function updatePick(input: PickInput, options?: WriteOptions): Promise<SaveResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
   const parsed = parsePickForm(input);
   if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
 
@@ -87,7 +87,7 @@ export async function updatePick(input: PickInput, options?: WriteOptions): Prom
     if (!row) return { status: "missing" };
     return { status: "saved", id: row.id, month: row.month, coverDropped: parsed.coverDropped };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     logPickWriteFailure("updating a pick failed", error, pickId);
     return { status: "error" };
   }
@@ -97,7 +97,7 @@ export async function savePick(input: PickInput, options?: WriteOptions): Promis
   const parsed = parsePickForm(input);
   if (!parsed.ok) return { status: "invalid", errors: parsed.errors };
 
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
   const store = storeFrom(options);
   try {
     const existing = await store.findByMonth(parsed.draft.month);
@@ -107,14 +107,14 @@ export async function savePick(input: PickInput, options?: WriteOptions): Promis
     }
     return insertPick(input, options);
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     logPickWriteFailure("saving a pick failed", error);
     return { status: "error" };
   }
 }
 
 export async function deletePick(input: { month?: unknown }, options?: WriteOptions): Promise<DeleteResult> {
-  await requireRecordKeeper(options?.readSession, options?.allowlisted);
+  await requireMember(options?.readSession, options?.memberStore);
   const month = normalizeMonth(input.month);
   if (!month) return { status: "invalid", message: "Choose a saved month." };
 
@@ -129,7 +129,7 @@ export async function deletePick(input: { month?: unknown }, options?: WriteOpti
     if (outcome === "missing") return { status: "missing", message: "That month is not saved." };
     return { status: "deleted", month };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) throw error;
+    if (error instanceof MemberRequiredError) throw error;
     if (postgresCode(error) === "23503") return { status: "blocked", message: MEETING_BLOCKS_DELETE };
     logPickWriteFailure("deleting a pick failed", error, pickId);
     return { status: "error", message: "That month could not be deleted." };
