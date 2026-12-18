@@ -336,6 +336,37 @@ describe("password sign-in, 30-day renewing sessions, and limiter", () => {
     const afterWindow = await auth.handler(signInRequest("active@example.com", "correct horse battery"));
     expect(afterWindow.status).toBe(200);
   });
+
+  test("deactivating then reactivating preserves user id and password hash for sign-in, while a new email stays separate", async () => {
+    const { auth, db, activeUsers, signInRequest } = await buildMemoryAuth();
+    const originalHash = db.account.find((row) => row.userId === "user-active")?.password;
+
+    const first = await auth.handler(signInRequest("active@example.com", "correct horse battery"));
+    expect(first.status).toBe(200);
+    expect(db.session[0]?.userId).toBe("user-active");
+
+    // Simulate deactivation: membership inactive and sessions deleted, user/account rows remain.
+    activeUsers.delete("user-active");
+    db.session.length = 0;
+
+    const whileInactive = await auth.handler(signInRequest("active@example.com", "correct horse battery"));
+    expect(whileInactive.status).toBe(401);
+    expect(db.session).toHaveLength(0);
+
+    // A different email does not inherit the deactivated user's account or password.
+    const differentEmail = await auth.handler(signInRequest("new-address@example.com", "correct horse battery"));
+    expect(differentEmail.status).toBe(401);
+    expect(db.user.some((row) => row.email === "new-address@example.com")).toBe(false);
+
+    // Reactivating the same email lets them sign in with the same password and user id.
+    activeUsers.add("user-active");
+    const afterReactivate = await auth.handler(signInRequest("active@example.com", "correct horse battery"));
+    expect(afterReactivate.status).toBe(200);
+    expect(db.session).toHaveLength(1);
+    expect(db.session[0]?.userId).toBe("user-active");
+    expect(db.account.find((row) => row.userId === "user-active")?.password).toBe(originalHash);
+    expect(db.user.filter((row) => row.email === "active@example.com")).toHaveLength(1);
+  });
 });
 
 describe("auth HTTP routes", () => {

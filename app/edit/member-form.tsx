@@ -26,7 +26,8 @@ export function MemberListSection({
       <h3 className="edit-heading">Members</h3>
       <p className="edit-note">
         Addresses on this list may request a first password and sign in. Removing an address locks that person out
-        the next time they open the site.
+        the next time they open the site. Re-adding the same address restores their account and history. Adding a
+        different address creates a new member and does not change or move an existing account.
       </p>
       {notice === "saved" ? <p role="status">Email saved on the list.</p> : null}
       {notice === "removed" ? <p role="status">Email marked inactive.</p> : null}

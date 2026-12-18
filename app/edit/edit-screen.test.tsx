@@ -672,5 +672,11 @@ describe("edit screen", () => {
     expect(admin.match(/>Remove</g)).toHaveLength(1);
     expect(admin).not.toContain("Save month");
     expect(admin.match(/name="email"/g)?.length).toBeGreaterThanOrEqual(2);
+    expect(admin).toContain("Re-adding the same address restores their account and history.");
+    expect(admin).toContain("Adding a different address creates a new member and does not change or move an existing account.");
+    // No control to rename an existing member's email: only the single Add-email input is editable.
+    expect(admin.match(/type="email"/g)).toHaveLength(1);
+    expect(admin).not.toMatch(/type="email"[^>]*value="rider@example\.com"/);
+    expect(admin).not.toMatch(/rename|edit email|change email|update email/i);
   });
 });

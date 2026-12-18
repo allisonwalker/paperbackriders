@@ -401,6 +401,54 @@ describe("deactivateMember", () => {
     expect(source).toContain("active: false");
   });
 
+  test("deactivating an email and adding a different email creates a separate membership without touching the prior user", async () => {
+    const store = memoryStore([{ email: "old@example.com", active: true }], {
+      sessionsByEmail: new Map([["old@example.com", ["sess-old"]]]),
+      usersByEmail: new Map([["old@example.com", "user-old"]]),
+    });
+
+    await deactivateMember("old@example.com", {
+      readSession: adminSession,
+      memberStore: activeStore,
+      allowlisted: "keeper@example.com",
+      store,
+    });
+    await expect(
+      addMember("new@example.com", {
+        readSession: adminSession,
+        memberStore: activeStore,
+        allowlisted: "keeper@example.com",
+        store,
+      }),
+    ).resolves.toEqual({ status: "added", email: "new@example.com" });
+
+    expect(store.rows.get("old@example.com")).toEqual({ email: "old@example.com", active: false });
+    expect(store.rows.get("new@example.com")).toEqual({ email: "new@example.com", active: true });
+    expect(store.rows.size).toBe(2);
+    expect(store.usersByEmail.get("old@example.com")).toBe("user-old");
+    expect(store.usersByEmail.has("new@example.com")).toBe(false);
+    await expect(
+      requireMember(async () => ({ email: "old@example.com", userId: "user-old" }), {
+        isActive: async (email) => store.rows.get(email)?.active === true,
+      }),
+    ).rejects.toBeInstanceOf(MemberRequiredError);
+  });
+
+  test("exposes no admin write that renames members.email or user.email", () => {
+    expect(source).not.toMatch(/\.update\(\s*user\s*\)/);
+    expect(source).not.toMatch(/\.set\(\s*\{[^}]*\bemail\b/);
+    expect(source).not.toMatch(/import\s*\{[^}]*\baccount\b/);
+    const exportedFunctions = [...source.matchAll(/export (?:async )?function (\w+)/g)].map((match) => match[1]);
+    expect(exportedFunctions).toEqual(["listMembers", "addMember", "deactivateMember", "dbMemberListStore"]);
+
+    const actionsSource = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "../app/edit/member-actions.ts"),
+      "utf8",
+    );
+    const exportedActions = [...actionsSource.matchAll(/export (?:async )?function (\w+)/g)].map((match) => match[1]);
+    expect(exportedActions).toEqual(["addMemberAction", "deactivateMemberAction"]);
+  });
+
   test("cookie cache stays off so membership is re-checked from Postgres", () => {
     const security = authSecurityOptions({
       NODE_ENV: "test",

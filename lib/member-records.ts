@@ -9,6 +9,14 @@ import { requireAdmin, type MemberIdentity, type MemberStore, type SessionUser }
  * Admin-only email list reads and writes. requireAdmin runs inside each
  * function. Deactivate sets active=false and deletes that user's sessions in
  * the same transaction; the user row stays so ratings and attributions remain.
+ *
+ * The list and the account are different rows (see docs/architecture.md,
+ * Known constraints & tradeoffs):
+ * - Re-adding the same address flips members.active back to true, preserving
+ *   the existing user row, password, and history keyed by user_id.
+ * - Adding a different address inserts a separate members row (a new
+ *   membership/account path) and never renames or moves an existing user.
+ * - No admin email-rename or email-correction write exists here.
  */
 
 export type MemberRow = {
