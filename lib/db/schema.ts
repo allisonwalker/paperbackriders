@@ -11,6 +11,7 @@ import {
   unique,
   uuid,
 } from "drizzle-orm/pg-core";
+import { user } from "./auth-schema";
 
 export const picks = pgTable(
   "picks",
@@ -168,5 +169,57 @@ export const members = pgTable(
   (table) => [
     check("members_email_normalized", sql`${table.email} = lower(btrim(${table.email}))`),
     check("members_email_has_at", sql`${table.email} like '%@%' and ${table.email} not like '@%' and ${table.email} not like '%@'`),
+  ],
+);
+
+export type BookSlot = "main" | "also";
+
+/**
+ * One score per member per book slot (`main` or `also`).
+ * Averages and counts are computed on render, never stored.
+ */
+export const ratings = pgTable(
+  "ratings",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pickId: uuid("pick_id")
+      .notNull()
+      .references(() => picks.id, { onDelete: "cascade" }),
+    slot: text("slot").$type<BookSlot>().notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "restrict" }),
+    stars: integer("stars").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+  },
+  (table) => [
+    unique("ratings_pick_slot_user").on(table.pickId, table.slot, table.userId),
+    check("ratings_slot_valid", sql`${table.slot} in ('main', 'also')`),
+    check("ratings_stars_range", sql`${table.stars} >= 1 and ${table.stars} <= 5`),
+  ],
+);
+
+/**
+ * At most one "who picked" row per book slot (`main` or `also`):
+ * either a member (`user_id`) or the group (`chosen_by_group`), never both or neither.
+ */
+export const bookAttributions = pgTable(
+  "book_attributions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pickId: uuid("pick_id")
+      .notNull()
+      .references(() => picks.id, { onDelete: "cascade" }),
+    slot: text("slot").$type<BookSlot>().notNull(),
+    userId: text("user_id").references(() => user.id, { onDelete: "restrict" }),
+    chosenByGroup: boolean("chosen_by_group").notNull().default(false),
+  },
+  (table) => [
+    unique("book_attributions_pick_slot").on(table.pickId, table.slot),
+    check("book_attributions_slot_valid", sql`${table.slot} in ('main', 'also')`),
+    check(
+      "book_attributions_member_or_group",
+      sql`(${table.userId} is not null and ${table.chosenByGroup} = false) or (${table.userId} is null and ${table.chosenByGroup} = true)`,
+    ),
   ],
 );

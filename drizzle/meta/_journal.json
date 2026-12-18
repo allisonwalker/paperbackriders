@@ -64,6 +64,13 @@
       "when": 1796401563303,
       "tag": "0008_auth_rate_limit",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797630507814,
+      "tag": "0009_ratings_and_attributions",
+      "breakpoints": true
     }
   ]
 }

@@ -1,7 +1,7 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { isMonthStart } from "./club-date";
 import { getDb } from "./db/client";
-import { meetings, picks } from "./db/schema";
+import { bookAttributions, meetings, picks, ratings } from "./db/schema";
 import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "./members";
 import { normalizeMonth, parsePickForm, type FieldErrors, type PickDraft, type PickInput } from "./validation";
 
@@ -33,6 +33,7 @@ export type PickStore = {
   findByMonth(month: string): Promise<StoredPick | null>;
   insert(draft: PickDraft): Promise<StoredPick>;
   update(id: string, draft: PickDraft): Promise<StoredPick | null>;
+  clearSecondBook(id: string): Promise<StoredPick | null>;
   deleteIfUnreferenced(id: string): Promise<"deleted" | "blocked" | "missing">;
 };
 
@@ -47,6 +48,12 @@ export type SaveResult =
   | { status: "invalid"; errors: FieldErrors }
   | { status: "missing" }
   | { status: "error" };
+
+export type ClearSecondBookResult =
+  | { status: "cleared"; id: string; month: string }
+  | { status: "missing"; message: string }
+  | { status: "invalid"; message: string }
+  | { status: "error"; message: string };
 
 export type DeleteResult =
   | { status: "deleted"; month: string }
@@ -113,6 +120,30 @@ export async function savePick(input: PickInput, options?: WriteOptions): Promis
   }
 }
 
+export async function clearSecondBook(
+  input: { month?: unknown },
+  options?: WriteOptions,
+): Promise<ClearSecondBookResult> {
+  await requireMember(options?.readSession, options?.memberStore);
+  const month = normalizeMonth(input.month);
+  if (!month) return { status: "invalid", message: "Choose a saved month." };
+
+  const store = storeFrom(options);
+  let pickId: string | undefined;
+  try {
+    const existing = await store.findByMonth(month);
+    if (!existing) return { status: "missing", message: "That month is not saved." };
+    pickId = existing.id;
+    const row = await store.clearSecondBook(existing.id);
+    if (!row) return { status: "missing", message: "That month is not saved." };
+    return { status: "cleared", id: row.id, month: row.month };
+  } catch (error) {
+    if (error instanceof MemberRequiredError) throw error;
+    logPickWriteFailure("clearing a second book failed", error, pickId);
+    return { status: "error", message: "The second book could not be cleared." };
+  }
+}
+
 export async function deletePick(input: { month?: unknown }, options?: WriteOptions): Promise<DeleteResult> {
   await requireMember(options?.readSession, options?.memberStore);
   const month = normalizeMonth(input.month);
@@ -154,9 +185,42 @@ function defaultStore(): PickStore {
       return toStored(row);
     },
     async update(id, draft) {
+      if (draft.kind === "prompt") {
+        // A prompt month cannot hold scores or attributions on either slot,
+        // and switching to a prompt also clears the second book.
+        return getDb().transaction(async (tx) => {
+          await tx.delete(ratings).where(eq(ratings.pickId, id));
+          await tx.delete(bookAttributions).where(eq(bookAttributions.pickId, id));
+          const rows = await tx.update(picks).set(rowValues(draft)).where(eq(picks.id, id)).returning();
+          const row = rows[0];
+          return row ? toStored(row) : null;
+        });
+      }
       const rows = await getDb().update(picks).set(rowValues(draft)).where(eq(picks.id, id)).returning();
       const row = rows[0];
       return row ? toStored(row) : null;
+    },
+    async clearSecondBook(id) {
+      return getDb().transaction(async (tx) => {
+        await tx.delete(ratings).where(and(eq(ratings.pickId, id), eq(ratings.slot, "also")));
+        await tx.delete(bookAttributions).where(and(eq(bookAttributions.pickId, id), eq(bookAttributions.slot, "also")));
+        const rows = await tx
+          .update(picks)
+          .set({
+            alsoTitle: null,
+            alsoAuthor: null,
+            alsoPublishedYear: null,
+            alsoCoverUrl: null,
+            alsoPageCount: null,
+            alsoGenre: null,
+            alsoLookupSource: null,
+            alsoLookupKey: null,
+          })
+          .where(eq(picks.id, id))
+          .returning();
+        const row = rows[0];
+        return row ? toStored(row) : null;
+      });
     },
     async deleteIfUnreferenced(id) {
       // Check and delete in one transaction. The foreign key still refuses a delete

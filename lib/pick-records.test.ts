@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import {
+  clearSecondBook,
   deletePick,
   insertPick,
   MEETING_BLOCKS_DELETE,
@@ -55,10 +56,11 @@ function memoryStore(options?: {
   rows?: StoredPick[];
   blockedId?: string | null;
   insertError?: () => Error;
+  clearError?: () => Error;
   deleteError?: () => Error;
 }) {
   const rows = [...(options?.rows ?? [])];
-  const calls = { insert: 0, update: 0, delete: 0, find: 0 };
+  const calls = { insert: 0, update: 0, clearSecondBook: 0, delete: 0, find: 0 };
   let nextId = rows.length + 1;
   const store: PickStore = {
     async findByMonth(month) {
@@ -82,6 +84,11 @@ function memoryStore(options?: {
       rows[index] = stored;
       return stored;
     },
+    async clearSecondBook(id) {
+      calls.clearSecondBook += 1;
+      if (options?.clearError) throw options.clearError();
+      return rows.find((row) => row.id === id) ?? null;
+    },
     async deleteIfUnreferenced(id) {
       calls.delete += 1;
       if (options?.deleteError) throw options.deleteError();
@@ -103,7 +110,7 @@ function explodingStore(): PickStore {
   const fail = async () => {
     throw new Error("the store should not be touched");
   };
-  return { findByMonth: fail, insert: fail, update: fail, deleteIfUnreferenced: fail };
+  return { findByMonth: fail, insert: fail, update: fail, clearSecondBook: fail, deleteIfUnreferenced: fail };
 }
 
 const member = async () => ({ email: "member@example.com", userId: "user-1" });
@@ -131,11 +138,12 @@ describe("member writes", () => {
     for (const opts of denied) {
       await expect(insertPick(book(), opts)).rejects.toBeInstanceOf(MemberRequiredError);
       await expect(updatePick(book(), opts)).rejects.toBeInstanceOf(MemberRequiredError);
+      await expect(clearSecondBook({ month: "2026-11" }, opts)).rejects.toBeInstanceOf(MemberRequiredError);
       await expect(deletePick({ month: "2026-11" }, opts)).rejects.toBeInstanceOf(MemberRequiredError);
       await expect(savePick(book(), opts)).rejects.toBeInstanceOf(MemberRequiredError);
     }
 
-    expect(memory.calls).toEqual({ insert: 0, update: 0, delete: 0, find: 0 });
+    expect(memory.calls).toEqual({ insert: 0, update: 0, clearSecondBook: 0, delete: 0, find: 0 });
   });
 
   test("saving a prompt clears the second-book columns", () => {
@@ -160,7 +168,7 @@ describe("member writes", () => {
 
   test("each write function calls requireMember", () => {
     const source = readFileSync(path.join(root, "lib/pick-records.ts"), "utf8");
-    for (const name of ["insertPick", "updatePick", "deletePick", "savePick"]) {
+    for (const name of ["insertPick", "updatePick", "clearSecondBook", "deletePick", "savePick"]) {
       expect(functionBody(source, name)).toContain("requireMember(");
     }
   });
@@ -412,6 +420,75 @@ describe("member writes", () => {
 
     expect(result).toEqual({ status: "deleted", month: "2026-11-01" });
     expect(memory.rows).toHaveLength(0);
+  });
+
+  test("clearSecondBook validates the month, reports missing, clears a saved month, and returns error on failure", async () => {
+    const memory = memoryStore();
+    const opts = options(memory.store);
+
+    await expect(clearSecondBook({ month: "not-a-month" }, opts)).resolves.toEqual({
+      status: "invalid",
+      message: "Choose a saved month.",
+    });
+    await expect(clearSecondBook({ month: "2026-11" }, opts)).resolves.toEqual({
+      status: "missing",
+      message: "That month is not saved.",
+    });
+
+    const saved = await savePick(book({ month: "2026-11" }), opts);
+    expect(saved.status).toBe("saved");
+    const cleared = await clearSecondBook({ month: "2026-11-20" }, opts);
+    expect(cleared).toMatchObject({ status: "cleared", month: "2026-11-01" });
+    expect(memory.calls.clearSecondBook).toBe(1);
+
+    const failing = memoryStore({ rows: memory.rows, clearError: () => codedError("40001") });
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await expect(clearSecondBook({ month: "2026-11" }, options(failing.store))).resolves.toEqual({
+        status: "error",
+        message: "The second book could not be cleared.",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test("defaultStore clears also-slot ratings and attributions in one transaction and preserves scores when editing a book title", () => {
+    const source = readFileSync(path.join(root, "lib/pick-records.ts"), "utf8");
+    const updateStart = source.indexOf("async update(id, draft)");
+    const clearStart = source.indexOf("async clearSecondBook(id)");
+    const deleteStart = source.indexOf("async deleteIfUnreferenced(id)");
+
+    const updateBody = source.slice(updateStart, clearStart);
+    const clearBody = source.slice(clearStart, deleteStart);
+
+    // Prompt conversion clears both slots' ratings and attributions in one transaction.
+    expect(updateBody).toContain('if (draft.kind === "prompt")');
+    expect(updateBody).toContain("getDb().transaction");
+    expect(updateBody).toContain("tx.delete(ratings).where(eq(ratings.pickId, id))");
+    expect(updateBody).toContain("tx.delete(bookAttributions).where(eq(bookAttributions.pickId, id))");
+
+    // Book update (e.g. editing a title) runs outside the prompt branch and does not delete ratings or attributions.
+    const bookBranch = updateBody.slice(updateBody.indexOf("return row ? toStored(row) : null;\n        });"));
+    expect(bookBranch).not.toContain(".delete(");
+
+    // Clearing the second book deletes only slot = "also" ratings and attributions in one transaction with clearing also_*.
+    expect(clearBody).toContain("getDb().transaction");
+    expect(clearBody).toContain('tx.delete(ratings).where(and(eq(ratings.pickId, id), eq(ratings.slot, "also")))');
+    expect(clearBody).toContain('tx.delete(bookAttributions).where(and(eq(bookAttributions.pickId, id), eq(bookAttributions.slot, "also")))');
+    expect(clearBody).not.toContain('"main"');
+    for (const column of [
+      "alsoTitle",
+      "alsoAuthor",
+      "alsoPublishedYear",
+      "alsoCoverUrl",
+      "alsoPageCount",
+      "alsoGenre",
+      "alsoLookupSource",
+      "alsoLookupKey",
+    ]) {
+      expect(clearBody).toContain(`${column}: null`);
+    }
   });
 });
 
