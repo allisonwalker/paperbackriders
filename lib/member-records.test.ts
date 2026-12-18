@@ -60,6 +60,19 @@ const memberSession = async () => ({ email: "member@example.com", userId: "user-
 const activeStore = { isActive: async () => true };
 
 describe("listMembers", () => {
+  test("list reads and writes call requireAdmin before touching the store", () => {
+    for (const name of ["listMembers", "addMember", "deactivateMember"] as const) {
+      const start = source.indexOf(`export async function ${name}`);
+      expect(start).toBeGreaterThanOrEqual(0);
+      const nextExport = source.indexOf("\nexport ", start + 1);
+      const body = source.slice(start, nextExport === -1 ? undefined : nextExport);
+      const adminAt = body.indexOf("await requireAdmin(");
+      const storeAt = body.indexOf("options?.store ?? dbMemberListStore");
+      expect(adminAt).toBeGreaterThanOrEqual(0);
+      expect(storeAt).toBeGreaterThan(adminAt);
+    }
+  });
+
   test("requires an admin session before reading the list", async () => {
     const store = memoryStore([{ email: "a@example.com", active: true }]);
     await expect(

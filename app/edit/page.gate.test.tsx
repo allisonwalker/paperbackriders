@@ -101,6 +101,35 @@ describe("edit route gate", () => {
     expect(loadEditorPicks).toHaveBeenCalled();
   });
 
+  test("non-admin /edit props stay on picks and never attach membership emails", async () => {
+    vi.mocked(requireClubMember).mockResolvedValue({
+      email: "member@example.com",
+      userId: "user-1",
+    });
+    vi.mocked(listMembers).mockResolvedValue({
+      status: "ready",
+      members: [
+        { email: "keeper@example.com", active: true },
+        { email: "rider@example.com", active: true },
+      ],
+    });
+
+    const element = await EditPage({ searchParams: Promise.resolve({ tab: "members" }) });
+
+    expect(listMembers).not.toHaveBeenCalled();
+    expect(element.props.tab).toBe("picks");
+    expect(element.props.memberList).toBeNull();
+    expect(element.props.access).toEqual({ status: "signed-in", email: "member@example.com" });
+    expect(element.props.records).toEqual({ status: "ready", picks: [] });
+    expect(element.props.meeting).toEqual({ status: "empty" });
+
+    const attached = JSON.stringify(element.props);
+    expect(attached).toContain("member@example.com");
+    expect(attached).not.toContain("rider@example.com");
+    expect(attached).not.toContain("keeper@example.com");
+    expect(attached).not.toContain('"active"');
+  });
+
   test("queries the email list for the admin through listMembers", async () => {
     vi.mocked(requireClubMember).mockResolvedValue({
       email: "keeper@example.com",
@@ -111,8 +140,9 @@ describe("edit route gate", () => {
       members: [{ email: "rider@example.com", active: true }],
     });
 
-    await EditPage({ searchParams: Promise.resolve({}) });
+    const element = await EditPage({ searchParams: Promise.resolve({}) });
 
     expect(listMembers).toHaveBeenCalledTimes(1);
+    expect(element.props.memberList).toEqual([{ email: "rider@example.com", active: true }]);
   });
 });

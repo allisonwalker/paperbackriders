@@ -136,6 +136,14 @@ describe("requireAdmin", () => {
       ),
     ).rejects.toBeInstanceOf(MemberRequiredError);
   });
+
+  test("admin check is email === RECORD_KEEPER_EMAIL, not a mutable role field", () => {
+    const gate = readFileSync(new URL("./members.ts", import.meta.url), "utf8");
+    expect(gate).toContain("isRecordKeeperEmail(member.email, allowlisted)");
+    expect(gate).toContain("process.env.RECORD_KEEPER_EMAIL");
+    expect(gate).not.toMatch(/\brole\b/);
+    expect(Object.keys(getTableColumns(members))).not.toContain("role");
+  });
 });
 
 describe("ensureRecordKeeperMember", () => {
