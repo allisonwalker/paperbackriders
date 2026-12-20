@@ -154,6 +154,8 @@ describe("reading history", () => {
     expect(entries).toEqual([
       {
         kind: "book",
+        pickId: "2026-10-01",
+        slot: "main",
         month: "2026-10-01",
         monthLabel: "October 2026",
         title: "The Prestige",
@@ -202,6 +204,11 @@ describe("reading history", () => {
     ]);
     expect(entries.map((entry) => entry.month)).toEqual(["2026-10-01", "2026-10-01", "2026-09-01"]);
     expect(entries.map((entry) => entry.entryKey)).toEqual(["2026-10-01", "2026-10-01:also", "2026-09-01"]);
+    expect(entries.map((entry) => (entry.kind === "book" ? [entry.pickId, entry.slot] : null))).toEqual([
+      ["2026-10-01", "main"],
+      ["2026-10-01", "also"],
+      ["2026-09-01", "main"],
+    ]);
     expect(entries.filter((entry) => entry.month === "2026-10-01").every((entry) => entry.marked)).toBe(true);
     expect(entries[1]).toMatchObject({
       pageCount: 336,
@@ -228,6 +235,8 @@ describe("reading history", () => {
     expect(entries).toEqual([
       {
         kind: "book",
+        pickId: "2024-06-01",
+        slot: "main",
         month: "2024-06-01",
         monthLabel: "June 2024",
         title: "Shadow of the Wind",

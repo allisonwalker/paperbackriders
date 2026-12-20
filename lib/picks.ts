@@ -3,7 +3,7 @@ import { clubCalendarDate, clubMonthStart, clubTimeZone, formatClubMonth, isMont
 import { displayCoverUrl, historyCoverUrl } from "./cover";
 import { CURRENT_PICK_LABEL, selectCurrentPick, type CurrentMeeting, type MeetingSettlement } from "./current-pick";
 import { getDb } from "./db/client";
-import { picks } from "./db/schema";
+import { picks, type BookSlot } from "./db/schema";
 import { selectFeaturedPick } from "./featured-pick";
 import { loadMeetingAnchor, rememberHappenedMeeting } from "./meeting-settlement";
 
@@ -62,6 +62,8 @@ export type FeaturedPickState =
 
 export type BookHistoryEntry = {
   kind: "book";
+  pickId: string;
+  slot: BookSlot;
   month: string;
   monthLabel: string;
   title: string;
@@ -196,6 +198,8 @@ export function toHistory(rows: readonly PickRecord[], featuredMonth: string | n
 
     const main: BookHistoryEntry = {
       kind: "book",
+      pickId: pick.id,
+      slot: "main",
       month: pick.month,
       monthLabel,
       title,
@@ -210,6 +214,8 @@ export function toHistory(rows: readonly PickRecord[], featuredMonth: string | n
 
     const also: BookHistoryEntry = {
       kind: "book",
+      pickId: pick.id,
+      slot: "also",
       month: pick.month,
       monthLabel,
       title: pick.alsoRead.title,
