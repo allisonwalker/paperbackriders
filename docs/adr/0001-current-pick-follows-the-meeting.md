@@ -1,0 +1,3 @@
+# The current pick follows the meeting, not the calendar
+
+The catalog used to feature the pick for the current club month, and to leave a future pick off the top, out of the reading totals, and off the map until that month started. The club often chooses the next book before the month turns, and often does not know the date or the place until a few days before. The current pick is now the book the club is on. It advances when the organized meeting's date has passed, or when Allison marks that pick skipped, even if the next month has not started. A further saved pick waits. Totals and pins follow the same line. An unscheduled meeting is still a real meeting: members read "Date and place to come," and that pick stays current.
