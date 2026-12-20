@@ -152,12 +152,52 @@ export function sessionCookieAttributes(nodeEnv: string | undefined): {
 }
 
 export const MIN_PASSWORD_LENGTH = 8;
+export const MAX_PASSWORD_LENGTH = 128;
 export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
 export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
 export const SIGN_IN_RATE_LIMIT = {
   window: 15 * 60,
   max: 5,
 } as const;
+export const SETUP_TOKEN_TTL_SECONDS = 60 * 60;
+export const SETUP_EMAIL_RATE_LIMIT = {
+  window: 60 * 60,
+  max: 3,
+} as const;
+export const FIRST_PASSWORD_SETUP_PATH = "/login/setup";
+
+const VERCEL_PREVIEW_HOST =
+  /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.vercel\.app$/;
+
+export function isAllowedRequestHost(host: string): boolean {
+  const value = host.trim().toLowerCase();
+  if (value === "127.0.0.1:3000" || value === "localhost:3000") return true;
+  return VERCEL_PREVIEW_HOST.test(value);
+}
+
+/**
+ * Origin used in emailed setup links. Production strictly uses BETTER_AUTH_URL
+ * so a forged Host header cannot redirect a setup token to an attacker's domain.
+ * Non-production accepts only REQUEST_HOSTS (localhost, 127.0.0.1, *.vercel.app).
+ */
+export function resolveSetupOrigin(incoming: Headers, env: AuthEnv): string | null {
+  if (deploymentTarget(env) === "production") {
+    const configured = resolveAuthBaseURL(env);
+    if (!configured) return null;
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+      return parsed.origin;
+    } catch {
+      return null;
+    }
+  }
+
+  const rawHost = (incoming.get("x-forwarded-host") ?? incoming.get("host") ?? "").trim().toLowerCase();
+  if (!isAllowedRequestHost(rawHost)) return null;
+  const proto = rawHost === "127.0.0.1:3000" || rawHost === "localhost:3000" ? "http" : "https";
+  return `${proto}://${rawHost}`;
+}
 
 export function authSecurityOptions(env: AuthEnv) {
   return {
@@ -209,8 +249,9 @@ export function redactAuthText(value: string, secrets: Array<string | undefined>
     text = text.split(trimmed).join("[redacted]");
   }
   text = text.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted]");
-  // Better Auth's mailbox links carry their token in the path under the auth base path.
+  // Mailbox links carry their token under /api/auth/ or /login/setup.
   text = text.replace(/(?:https?:\/\/[^\s/]*)?\/api\/auth\/\S*/gi, "[redacted]");
+  text = text.replace(/(?:https?:\/\/[^\s/]*)?\/login\/setup\S*/gi, "[redacted]");
   // Better Auth's scrypt hash: 16-byte hex salt, colon, 64-byte hex key.
   text = text.replace(/\b[0-9a-f]{32}:[0-9a-f]{128}\b/gi, "[redacted]");
   text = text.replace(/(\b\w*(?:password|token)"?\s*[:=]\s*)("[^"]*"|[^\s,&;}]+)/gi, "$1[redacted]");
