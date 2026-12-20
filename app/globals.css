@@ -263,6 +263,99 @@ h2 + .dateline,
   box-shadow: inset 0 -0.45em 0 #ead7b6;
 }
 
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.bib .rating {
+  grid-column: 3 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.3rem 0.9rem;
+  margin-top: 0.35rem;
+  font-size: 0.9rem;
+}
+
+.rating p {
+  margin: 0;
+}
+
+.rating-summary {
+  color: var(--meta);
+  font-variant-numeric: tabular-nums;
+}
+
+.rating-average {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.rating-unscored {
+  padding: 0.05rem 0.45rem;
+  border: 1px solid var(--ink);
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.stars-form {
+  margin: 0;
+}
+
+.stars {
+  display: inline-flex;
+  gap: 0.05rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.stars button {
+  min-width: 1.75rem;
+  min-height: 1.75rem;
+  padding: 0;
+  font: inherit;
+  font-size: 1.3rem;
+  line-height: 1;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+}
+
+.stars button:hover {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+
+.stars button:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.stars:disabled button {
+  cursor: wait;
+  opacity: 0.6;
+}
+
+.rating-status:empty {
+  display: none;
+}
+
+.rating [role="alert"] {
+  font-family: inherit;
+  font-size: 0.9rem;
+  color: #9c2b1b;
+}
+
 [role="alert"] {
   margin: 0.85rem 0 0;
   font-family: var(--font-fraunces), Georgia, serif;
@@ -309,7 +402,8 @@ h2 + .dateline,
   }
 
   .bib .prompt-line,
-  .bib .facts {
+  .bib .facts,
+  .bib .rating {
     grid-column: 2;
   }
 
@@ -377,6 +471,39 @@ h2 + .dateline,
   opacity: 0.7;
 }
 
+.login-panel {
+  text-align: center;
+}
+
+.login-heading {
+  margin: 0;
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-weight: 680;
+  font-size: clamp(1.8rem, 4vw, 2.6rem);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+
+.login-form {
+  width: 100%;
+  max-width: 24rem;
+  margin: 1.5rem auto 0;
+  text-align: left;
+}
+
+.login-panel [role="alert"].login-error {
+  border-top: 0;
+  margin: 0.75rem 0 0;
+  padding-top: 0;
+  font-family: var(--font-outfit), sans-serif;
+  font-size: 0.95rem;
+  color: #9c2b1b;
+}
+
+.login-form [role="alert"].login-error {
+  margin: 0;
+}
+
 .edit-note {
   max-width: 36rem;
   margin: 0;
@@ -437,6 +564,57 @@ main a:focus-visible {
 .pick-form,
 .venue-form {
   max-width: 36rem;
+}
+
+.member-list {
+  list-style: none;
+  margin: 1rem 0 0;
+  padding: 0;
+  max-width: 36rem;
+  display: grid;
+  gap: 0.65rem;
+}
+
+.member-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem 1rem;
+  padding-bottom: 0.55rem;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+}
+
+.member-email {
+  font-family: var(--font-outfit), sans-serif;
+  word-break: break-word;
+}
+
+.member-status {
+  font-size: 0.9rem;
+  opacity: 0.75;
+}
+
+.member-deactivate {
+  margin-left: auto;
+}
+
+.member-deactivate button.danger {
+  width: fit-content;
+  background: transparent;
+  color: #9c2b1b;
+  border: 1px solid #9c2b1b;
+  padding: 0.35rem 0.7rem;
+  cursor: pointer;
+  font: inherit;
+}
+
+.member-deactivate button.danger:disabled {
+  cursor: wait;
+  opacity: 0.7;
+}
+
+.member-form {
+  margin-top: 1.5rem;
 }
 
 .venue-heading {

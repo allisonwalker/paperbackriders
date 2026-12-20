@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { verifyPlaceCandidate } from "./candidate";
-import { isGeoapifyGeocodeUrl, parseClubPlaceBias, searchPlacesForRecordKeeper } from "./lookup";
+import { isGeoapifyGeocodeUrl, parseClubPlaceBias, searchPlacesForMember } from "./lookup";
 
 const root = path.resolve(import.meta.dirname, "../..");
 const march = "2026-03-01";
@@ -21,9 +21,10 @@ const env = {
   BETTER_AUTH_SECRET: secret,
 };
 
-const keeper = async () => ({ email: "keeper@example.com" });
-const stranger = async () => ({ email: "member@example.com" });
+const member = async () => ({ email: "member@example.com", userId: "user-1" });
 const nobody = async () => null;
+const activeMembers = { isActive: async () => true };
+const inactiveMembers = { isActive: async () => false };
 
 function feature(options: {
   label: string;
@@ -66,17 +67,18 @@ function fetchSpy(response: Response | (() => Response | Promise<Response>)) {
 
 function searchOptions(
   fetchImpl: typeof fetch,
-  readSession: typeof keeper | typeof stranger | typeof nobody = keeper,
+  readSession: typeof member | typeof nobody = member,
   readVisit: (month: string) => Promise<{ pickId: string; enteredName: string } | null> = async () => ({
     pickId,
     enteredName: venueName,
   }),
   searchEnv: Partial<typeof env> | undefined = env,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
 ) {
   return {
     fetch: fetchImpl,
     readSession,
-    allowlisted: "keeper@example.com",
+    memberStore,
     env: searchEnv,
     now: () => now,
     readVisit,
@@ -120,9 +122,9 @@ describe("place search", () => {
     );
     const reads: string[] = [];
 
-    const result = await searchPlacesForRecordKeeper(
+    const result = await searchPlacesForMember(
       { month: "2026-03" },
-      searchOptions(fetchImpl, keeper, async (month) => {
+      searchOptions(fetchImpl, member, async (month) => {
         reads.push(month);
         return { pickId, enteredName: `  ${venueName}  ` };
       }),
@@ -167,9 +169,9 @@ describe("place search", () => {
     );
     const input = { month: march, query: "  Brix Tavern  " };
 
-    const result = await searchPlacesForRecordKeeper(
+    const result = await searchPlacesForMember(
       input,
-      searchOptions(fetchImpl, keeper, async () => ({ pickId, enteredName: venueName })),
+      searchOptions(fetchImpl, member, async () => ({ pickId, enteredName: venueName })),
     );
 
     expect(result.status).toBe("matches");
@@ -184,7 +186,7 @@ describe("place search", () => {
       }),
     );
 
-    const result = await searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl));
+    const result = await searchPlacesForMember({ month: march }, searchOptions(fetchImpl));
 
     expect(result).toMatchObject({ status: "matches" });
     if (result.status !== "matches") return;
@@ -213,7 +215,7 @@ describe("place search", () => {
 
     for (const payload of cases) {
       const { calls, fetchImpl } = fetchSpy(jsonResponse(payload));
-      const result = await searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl));
+      const result = await searchPlacesForMember({ month: march }, searchOptions(fetchImpl));
       expect(result).toEqual({ status: "empty" });
       expect(calls).toHaveLength(1);
       expect(JSON.stringify(result)).not.toContain("latitude");
@@ -225,21 +227,21 @@ describe("place search", () => {
     const readVisit = vi.fn(async () => ({ pickId, enteredName: venueName }));
 
     await expect(
-      searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl, keeper, readVisit, { ...env, CLUB_PLACE_BIAS: "" })),
+      searchPlacesForMember({ month: march }, searchOptions(fetchImpl, member, readVisit, { ...env, CLUB_PLACE_BIAS: "" })),
     ).resolves.toEqual({ status: "unconfigured" });
     await expect(
-      searchPlacesForRecordKeeper(
+      searchPlacesForMember(
         { month: march },
-        searchOptions(fetchImpl, keeper, readVisit, { ...env, CLUB_PLACE_BIAS: "Seattle" }),
+        searchOptions(fetchImpl, member, readVisit, { ...env, CLUB_PLACE_BIAS: "Seattle" }),
       ),
     ).resolves.toEqual({ status: "unconfigured" });
     await expect(
-      searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl, keeper, readVisit, { ...env, GEOAPIFY_API_KEY: "" })),
+      searchPlacesForMember({ month: march }, searchOptions(fetchImpl, member, readVisit, { ...env, GEOAPIFY_API_KEY: "" })),
     ).resolves.toEqual({ status: "unavailable" });
     await expect(
-      searchPlacesForRecordKeeper(
+      searchPlacesForMember(
         { month: march },
-        searchOptions(fetchImpl, keeper, readVisit, { ...env, BETTER_AUTH_SECRET: "" }),
+        searchOptions(fetchImpl, member, readVisit, { ...env, BETTER_AUTH_SECRET: "" }),
       ),
     ).resolves.toEqual({ status: "unavailable" });
 
@@ -247,14 +249,16 @@ describe("place search", () => {
     expect(readVisit).not.toHaveBeenCalled();
   });
 
-  test("a caller who is not the record keeper cannot search", async () => {
+  test("a caller without an active membership cannot search", async () => {
     const fetchImpl = vi.fn<typeof fetch>();
     const readVisit = vi.fn(async () => ({ pickId, enteredName: venueName }));
 
-    await expect(searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl, nobody, readVisit))).resolves.toEqual({
+    await expect(searchPlacesForMember({ month: march }, searchOptions(fetchImpl, nobody, readVisit))).resolves.toEqual({
       status: "forbidden",
     });
-    await expect(searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl, stranger, readVisit))).resolves.toEqual({
+    await expect(
+      searchPlacesForMember({ month: march }, searchOptions(fetchImpl, member, readVisit, env, inactiveMembers)),
+    ).resolves.toEqual({
       status: "forbidden",
     });
     expect(fetchImpl).not.toHaveBeenCalled();
@@ -265,19 +269,19 @@ describe("place search", () => {
     const fetchImpl = vi.fn<typeof fetch>();
 
     await expect(
-      searchPlacesForRecordKeeper({ month: "not-a-month" }, searchOptions(fetchImpl, keeper, async () => {
+      searchPlacesForMember({ month: "not-a-month" }, searchOptions(fetchImpl, member, async () => {
         throw new Error("should not read");
       })),
     ).resolves.toEqual({ status: "missing" });
     await expect(
-      searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl, keeper, async () => null)),
+      searchPlacesForMember({ month: march }, searchOptions(fetchImpl, member, async () => null)),
     ).resolves.toEqual({ status: "missing" });
     const typed = { month: march, query: "Brix Tavern" };
-    await expect(searchPlacesForRecordKeeper(typed, searchOptions(fetchImpl, keeper, async () => null))).resolves.toEqual({
+    await expect(searchPlacesForMember(typed, searchOptions(fetchImpl, member, async () => null))).resolves.toEqual({
       status: "missing",
     });
     await expect(
-      searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl, keeper, async () => ({ pickId, enteredName: "   " }))),
+      searchPlacesForMember({ month: march }, searchOptions(fetchImpl, member, async () => ({ pickId, enteredName: "   " }))),
     ).resolves.toEqual({ status: "missing" });
     expect(fetchImpl).not.toHaveBeenCalled();
   });
@@ -297,7 +301,7 @@ describe("place search", () => {
       for (const respond of failures) {
         error.mockClear();
         const fetchImpl = vi.fn<typeof fetch>(respond);
-        const result = await searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl));
+        const result = await searchPlacesForMember({ month: march }, searchOptions(fetchImpl));
         expect(result).toEqual({ status: "unavailable" });
         const logged = JSON.stringify(error.mock.calls);
         expect(logged).toContain("place search failed");
@@ -323,7 +327,7 @@ describe("place search", () => {
     );
     const { calls, fetchImpl } = fetchSpy(jsonResponse({ features }));
 
-    const result = await searchPlacesForRecordKeeper({ month: march }, searchOptions(fetchImpl));
+    const result = await searchPlacesForMember({ month: march }, searchOptions(fetchImpl));
 
     expect(result.status).toBe("matches");
     if (result.status !== "matches") return;
@@ -345,7 +349,7 @@ describe("where Geoapify may be requested", () => {
     expect(publicKeys).toEqual([]);
 
     const adapter = readFileSync(path.join(root, "lib/places/lookup.ts"), "utf8");
-    expect(adapter).toContain("requireRecordKeeper(");
+    expect(adapter).toContain("requireMember(");
     expect(adapter).toContain('redirect: "manual"');
     expect(adapter).toContain('credentials: "omit"');
     expect(adapter).not.toContain(".insert(places)");
@@ -374,7 +378,7 @@ describe("where Geoapify may be requested", () => {
     ]) {
       const source = readFileSync(path.join(root, file), "utf8");
       expect(source).not.toContain("places/lookup");
-      expect(source).not.toContain("searchPlacesForRecordKeeper");
+      expect(source).not.toContain("searchPlacesForMember");
       expect(source).not.toContain("confirmPlaceSelection");
     }
 

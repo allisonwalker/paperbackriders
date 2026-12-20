@@ -100,6 +100,7 @@ describe("pin hover and click text", () => {
     const page = readFileSync(path.join(import.meta.dirname, "page.tsx"), "utf8");
 
     expect(source).not.toMatch(/NEXT_PUBLIC_|GEOAPIFY_API_KEY|api_key/);
+    expect(page).toContain("requireClubMember");
     expect(page).not.toMatch(/requireRecordKeeper|getSession|better-auth|from ["']@\/lib\/auth/);
     expect(page).not.toMatch(/openfreemap|tiles\.|rewrite/);
     expect(page).toContain("loadMeetingPins");

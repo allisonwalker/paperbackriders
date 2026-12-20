@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test, vi } from "vitest";
 import { PLACE_CANDIDATE_TTL_MS, signPlaceCandidate, verifyPlaceCandidate } from "./candidate";
-import { searchPlacesForRecordKeeper } from "./lookup";
+import { searchPlacesForMember } from "./lookup";
 import {
   clearPlaceSelection,
   confirmPlaceSelection,
@@ -9,7 +9,7 @@ import {
   type PlaceSelectionStore,
   type PlaceVisitRef,
 } from "./selection";
-import { RecordKeeperRequiredError } from "../record-keeper";
+import { MemberRequiredError } from "../members";
 
 const march = "2026-03-01";
 const april = "2026-04-01";
@@ -19,9 +19,10 @@ const now = 1_700_000_000_000;
 const rubyId = "5194bdd3571f9c5ec0591fdef5f61ea04740f00102f90188669f1000000000c00203";
 const otherRubyId = "51f07665660fc4024059dc0a96dfac6c51f07665660fc4024059dc0a96dfac6c";
 
-const keeper = async () => ({ email: "keeper@example.com" });
-const stranger = async () => ({ email: "member@example.com" });
+const member = async () => ({ email: "member@example.com", userId: "user-1" });
 const nobody = async () => null;
+const activeMembers = { isActive: async () => true };
+const inactiveMembers = { isActive: async () => false };
 
 type MemoryPlace = ConfirmedPlaceWrite & { id: string };
 type MemoryVisit = PlaceVisitRef & { month: string };
@@ -65,10 +66,11 @@ function memory() {
 
 function writeOptions(
   store: PlaceSelectionStore,
-  readSession: typeof keeper | typeof stranger | typeof nobody = keeper,
+  readSession: typeof member | typeof nobody = member,
   clock: () => number = () => now,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
 ) {
-  return { store, readSession, allowlisted: "keeper@example.com", secret, now: clock };
+  return { store, readSession, memberStore, secret, now: clock };
 }
 
 function token(options: { label: string; latitude: number; longitude: number; providerId: string }, clock = now) {
@@ -95,12 +97,12 @@ describe("a pin's coordinates exist only after she selects a match", () => {
     const fetchImpl: typeof fetch = async () =>
       new Response(JSON.stringify({ features: [one] }), { status: 200, headers: { "content-type": "application/geo+json" } });
 
-    const found = await searchPlacesForRecordKeeper(
+    const found = await searchPlacesForMember(
       { month: march },
       {
         fetch: fetchImpl,
-        readSession: keeper,
-        allowlisted: "keeper@example.com",
+        readSession: member,
+        memberStore: activeMembers,
         env: {
           GEOAPIFY_API_KEY: "geoapify-test-key-should-stay-server",
           CLUB_PLACE_BIAS: "47.61,-122.33",
@@ -119,12 +121,12 @@ describe("a pin's coordinates exist only after she selects a match", () => {
 
     const emptyFetch: typeof fetch = async () =>
       new Response(JSON.stringify({ features: [] }), { status: 200, headers: { "content-type": "application/geo+json" } });
-    const none = await searchPlacesForRecordKeeper(
+    const none = await searchPlacesForMember(
       { month: april },
       {
         fetch: emptyFetch,
-        readSession: keeper,
-        allowlisted: "keeper@example.com",
+        readSession: member,
+        memberStore: activeMembers,
         env: {
           GEOAPIFY_API_KEY: "geoapify-test-key-should-stay-server",
           CLUB_PLACE_BIAS: "47.61,-122.33",
@@ -182,7 +184,7 @@ describe("a pin's coordinates exist only after she selects a match", () => {
       status: "rejected",
     });
     await expect(
-      confirmPlaceSelection({ month: march, token: signed }, writeOptions(club.store, keeper, () => now + PLACE_CANDIDATE_TTL_MS)),
+      confirmPlaceSelection({ month: march, token: signed }, writeOptions(club.store, member, () => now + PLACE_CANDIDATE_TTL_MS)),
     ).resolves.toEqual({ status: "rejected" });
     await expect(confirmPlaceSelection({ month: march, token: "" }, writeOptions(club.store))).resolves.toEqual({
       status: "rejected",
@@ -240,18 +242,18 @@ describe("a pin's coordinates exist only after she selects a match", () => {
     expect(club.visits.has("2026-06-01")).toBe(false);
   });
 
-  test("a caller who is not the record keeper cannot confirm or clear", async () => {
+  test("a caller without an active membership cannot confirm or clear", async () => {
     const club = memory();
     const signed = token({ label: "The Ruby, Seattle", latitude: 47.615, longitude: -122.33, providerId: rubyId });
 
     await expect(confirmPlaceSelection({ month: march, token: signed }, writeOptions(club.store, nobody))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
+      MemberRequiredError,
     );
-    await expect(confirmPlaceSelection({ month: march, token: signed }, writeOptions(club.store, stranger))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
-    );
+    await expect(
+      confirmPlaceSelection({ month: march, token: signed }, writeOptions(club.store, member, () => now, inactiveMembers)),
+    ).rejects.toBeInstanceOf(MemberRequiredError);
     await expect(clearPlaceSelection({ month: march }, writeOptions(club.store, nobody))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
+      MemberRequiredError,
     );
     expect(club.places).toEqual([]);
     expect(club.visits.get(march)?.placeId).toBeNull();
@@ -296,10 +298,10 @@ describe("the meeting tab does not choose a place", () => {
     const selection = readFileSync(new URL("./selection.ts", import.meta.url), "utf8");
 
     expect(meeting).not.toMatch(/\bvisits\b|\bplaces\b|placeId|enteredName|geoapify/i);
-    expect(action).not.toMatch(/confirmPlaceSelection|searchPlacesForRecordKeeper|geoapify/i);
+    expect(action).not.toMatch(/confirmPlaceSelection|searchPlacesForMember|geoapify/i);
     expect(form).not.toMatch(/Find this place|Powered by Geoapify|name="candidate"|geoapify/i);
     expect(selection).not.toContain("saveVenueName");
-    expect(selection.match(/requireRecordKeeper\(/g)).toHaveLength(2);
+    expect(selection.match(/requireMember\(/g)).toHaveLength(2);
     expect(selection).not.toMatch(/\bfetch\s*\(|GEOAPIFY_API_KEY|residential|detectHome/);
   });
 });

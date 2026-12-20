@@ -1,9 +1,9 @@
 "use server";
 
 import { redirect } from "next/navigation";
-import { RecordKeeperRequiredError } from "@/lib/record-keeper";
+import { MemberRequiredError } from "@/lib/members";
 import { clearPlaceSelection, confirmPlaceSelection } from "@/lib/places/selection";
-import { searchPlacesForRecordKeeper, type SignedPlaceCandidate } from "@/lib/places/lookup";
+import { searchPlacesForMember, type SignedPlaceCandidate } from "@/lib/places/lookup";
 
 export type PlaceSearchFormState =
   | { status: "idle" }
@@ -15,7 +15,7 @@ export type PlaceWriteFormState = {
   message?: string;
 };
 
-const SIGN_IN_REQUIRED = "You need to be signed in as the record keeper.";
+const SIGN_IN_REQUIRED = "You need to be signed in as a club member.";
 const SEARCH_EMPTY = "No matches came back. The venue name is unchanged, and no pin was added.";
 const SEARCH_MISSING = "Enter a place before looking it up.";
 const SEARCH_UNCONFIGURED = "Place search is not set up, so no places were looked up and no pin was added.";
@@ -27,7 +27,7 @@ const CLEAR_MISSING = "This month has no venue name to clear.";
 const CLEAR_FAILED = "The confirmed place could not be cleared.";
 
 export async function searchPlaceAction(_previous: PlaceSearchFormState, formData: FormData): Promise<PlaceSearchFormState> {
-  const result = await searchPlacesForRecordKeeper({
+  const result = await searchPlacesForMember({
     month: formData.get("month"),
   });
   if (result.status === "matches") return { status: "matches", candidates: result.candidates };
@@ -73,7 +73,7 @@ async function runConfirm(formData: FormData): Promise<{ status: "saved"; month:
     if (result.status === "missing") return { status: "missing", message: CONFIRM_MISSING };
     return { status: "error", message: CONFIRM_FAILED };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) return { status: "forbidden", message: SIGN_IN_REQUIRED };
+    if (error instanceof MemberRequiredError) return { status: "forbidden", message: SIGN_IN_REQUIRED };
     throw error;
   }
 }
@@ -85,7 +85,7 @@ async function runClear(formData: FormData): Promise<{ status: "cleared"; month:
     if (result.status === "missing") return { status: "missing", message: CLEAR_MISSING };
     return { status: "error", message: CLEAR_FAILED };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) return { status: "forbidden", message: SIGN_IN_REQUIRED };
+    if (error instanceof MemberRequiredError) return { status: "forbidden", message: SIGN_IN_REQUIRED };
     throw error;
   }
 }

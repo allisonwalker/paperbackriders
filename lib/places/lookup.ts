@@ -1,5 +1,5 @@
 import { PLACE_LIMIT } from "../meeting-copy";
-import { requireRecordKeeper, RecordKeeperRequiredError, type SessionEmail } from "../record-keeper";
+import { MemberRequiredError, requireMember, type MemberStore, type SessionUser } from "../members";
 import { normalizeMonth } from "../validation";
 import { readStoredVenue } from "../visit-records";
 import { signPlaceCandidate } from "./candidate";
@@ -7,7 +7,7 @@ import { signPlaceCandidate } from "./candidate";
 /**
  * Geoapify forward geocoding for one stored venue name.
  * The request URL is built here. A venue name never becomes the host, and the key never leaves the server.
- * Search does not write a place. One result is still a list the record keeper has to choose.
+ * Search does not write a place. One result is still a list the member has to choose.
  */
 
 export const GEOAPIFY_GEOCODE_ORIGIN = "https://api.geoapify.com";
@@ -46,8 +46,8 @@ export type PlaceSearchState =
   | { status: "unavailable" };
 
 export type PlaceSearchOptions = {
-  readSession?: () => Promise<SessionEmail | null>;
-  allowlisted?: string | null;
+  readSession?: () => Promise<SessionUser | null>;
+  memberStore?: Pick<MemberStore, "isActive">;
   fetch?: typeof fetch;
   env?: PlaceEnv;
   now?: () => number;
@@ -83,14 +83,14 @@ export function parseClubPlaceBias(value: string | undefined): Bias | null {
   return { latitude, longitude };
 }
 
-export async function searchPlacesForRecordKeeper(
+export async function searchPlacesForMember(
   input: { month: unknown },
   options?: PlaceSearchOptions,
 ): Promise<PlaceSearchState> {
   try {
-    await requireRecordKeeper(options?.readSession, options?.allowlisted);
+    await requireMember(options?.readSession, options?.memberStore);
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) return { status: "forbidden" };
+    if (error instanceof MemberRequiredError) return { status: "forbidden" };
     logSearchFailure();
     return { status: "unavailable" };
   }

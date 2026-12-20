@@ -122,17 +122,19 @@ describe("edit screen access", () => {
 });
 
 describe("pages do not treat a render check as authorization", () => {
-  test("the public page does not create or require a session", () => {
+  test("the catalog page confirms membership and the view does not authorize", () => {
     const page = readFileSync(path.join(root, "app/page.tsx"), "utf8");
     const view = readFileSync(path.join(root, "app/public-page.tsx"), "utf8");
+    expect(page).toContain("requireClubMember");
     expect(page).not.toMatch(/better-auth|requireRecordKeeper|getAuth|readEditAccess/);
-    expect(view).not.toMatch(/better-auth|requireRecordKeeper|getAuth|readEditAccess/);
+    expect(view).not.toMatch(/better-auth|requireRecordKeeper|getAuth|readEditAccess|requireClubMember|requireMember/);
   });
 
-  test("the edit screen reads access for rendering and does not call requireRecordKeeper", () => {
+  test("the edit page confirms membership and does not call requireRecordKeeper in the screen", () => {
     const page = readFileSync(path.join(root, "app/edit/page.tsx"), "utf8");
     const screen = readFileSync(path.join(root, "app/edit/edit-screen.tsx"), "utf8");
-    expect(page).toContain("readEditAccess");
+    expect(page).toContain("requireClubMember");
+    expect(page).not.toContain("readEditAccess");
     expect(page).not.toContain("requireRecordKeeper");
     expect(screen).not.toContain("requireRecordKeeper");
     expect(screen).not.toContain("type=\"password\"");

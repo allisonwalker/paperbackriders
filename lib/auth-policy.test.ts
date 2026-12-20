@@ -3,19 +3,26 @@ import path from "node:path";
 import { getCookies } from "better-auth/cookies";
 import type { BetterAuthOptions } from "better-auth";
 import { describe, expect, test } from "vitest";
+import { hashPassword } from "better-auth/crypto";
 import {
+  AUTH_BASE_PATH,
   CLOSED_AUTH_PATHS,
+  OPEN_AUTH_ROUTES,
+  SESSION_MAX_AGE_SECONDS,
+  SESSION_UPDATE_AGE_SECONDS,
+  SIGN_IN_RATE_LIMIT,
   allowUserCreate,
   allowUserUpdate,
-  allowVerificationCreate,
   assertServerOnlyAuthEnv,
   REQUEST_HOSTS,
   authBaseURL,
   authSecurityOptions,
+  isOpenAuthRoute,
   isRecordKeeperEmail,
   redactAuthText,
   requireAuthSecret,
   resolveAuthBaseURL,
+  safeAuthLog,
   sessionCookieAttributes,
 } from "./auth-policy";
 
@@ -41,18 +48,51 @@ describe("record keeper allowlist", () => {
     expect(allowUserUpdate({ email: "keeper@example.com" }, keeper)).toBe(true);
     expect(allowUserUpdate({ email: "other@example.com" }, keeper)).toBe(false);
   });
+});
 
-  test("stores a magic link verification only for the allowlisted address", () => {
-    const value = JSON.stringify({ type: "magic-link", email: "keeper@example.com" });
-    expect(allowVerificationCreate({ identifier: "magic-link:hashed", value }, keeper)).toBe(true);
-    expect(
-      allowVerificationCreate(
-        { identifier: "magic-link:hashed", value: JSON.stringify({ type: "magic-link", email: "other@example.com" }) },
-        keeper,
-      ),
-    ).toBe(false);
-    expect(allowVerificationCreate({ identifier: "email-verification:token", value: "{}" }, keeper)).toBe(false);
-    expect(allowVerificationCreate({ identifier: "magic-link:hashed", value: "not-json" }, keeper)).toBe(false);
+describe("open auth routes", () => {
+  const url = (path: string) => `https://club.example${AUTH_BASE_PATH}${path}`;
+
+  test("only password sign-in is reachable over HTTP", () => {
+    expect(OPEN_AUTH_ROUTES).toEqual([{ method: "POST", path: "/sign-in/email" }]);
+    expect(isOpenAuthRoute("POST", url("/sign-in/email"))).toBe(true);
+    expect(isOpenAuthRoute("post", url("/sign-in/email?x=1"))).toBe(true);
+  });
+
+  test("refuses takeover, mailbox-link, and parameter routes", () => {
+    for (const path of [
+      "/sign-up/email",
+      "/sign-in/social",
+      "/sign-in/magic-link",
+      "/magic-link/verify",
+      "/callback/google",
+      "/link-social",
+      "/change-email",
+      "/change-password",
+      "/delete-user",
+      "/delete-user/callback",
+      "/request-password-reset",
+      "/reset-password",
+      "/reset-password/some-token",
+      "/verify-email",
+      "/send-verification-email",
+      "/update-user",
+      "/get-session",
+    ]) {
+      expect(isOpenAuthRoute("POST", url(path)), path).toBe(false);
+      expect(isOpenAuthRoute("GET", url(path)), path).toBe(false);
+    }
+  });
+
+  test("does not open sign-in by another method, spelling, or prefix", () => {
+    expect(isOpenAuthRoute("GET", url("/sign-in/email"))).toBe(false);
+    expect(isOpenAuthRoute("POST", url("/sign-in/email/"))).toBe(false);
+    expect(isOpenAuthRoute("POST", url("/Sign-In/email"))).toBe(false);
+    expect(isOpenAuthRoute("POST", url("/sign-in%2Femail"))).toBe(false);
+    expect(isOpenAuthRoute("POST", url("/sign-in/email/../../sign-up/email"))).toBe(false);
+    expect(isOpenAuthRoute("POST", "https://club.example/other/api/auth/sign-in/email")).toBe(false);
+    expect(isOpenAuthRoute("POST", "https://club.example/api/authx/sign-in/email")).toBe(false);
+    expect(isOpenAuthRoute("POST", "not a url")).toBe(false);
   });
 });
 
@@ -95,7 +135,7 @@ describe("session cookie", () => {
 });
 
 describe("auth configuration", () => {
-  test("turns password sign-up off and does not cache the session away from Postgres", () => {
+  test("turns password sign-in on with sign-up off, and does not cache the session away from Postgres", () => {
     const security = authSecurityOptions({
       NODE_ENV: "production",
       VERCEL: "1",
@@ -103,12 +143,60 @@ describe("auth configuration", () => {
       BETTER_AUTH_URL: "https://club.example",
     });
     expect(security.baseURL).toBe("https://club.example");
-    expect(security.emailAndPassword).toEqual({ enabled: false, disableSignUp: true });
-    expect(security.session.cookieCache.enabled).toBe(false);
+    expect(security.basePath).toBe("/api/auth");
+    expect(security.emailAndPassword).toEqual({
+      enabled: true,
+      disableSignUp: true,
+      requireEmailVerification: false,
+      minPasswordLength: 8,
+    });
+    expect(security.session).toEqual({
+      expiresIn: 60 * 60 * 24 * 30,
+      updateAge: 60 * 60 * 24,
+      cookieCache: { enabled: false },
+    });
+    expect(SESSION_MAX_AGE_SECONDS).toBe(60 * 60 * 24 * 30);
+    expect(SESSION_UPDATE_AGE_SECONDS).toBe(60 * 60 * 24);
+    expect(SIGN_IN_RATE_LIMIT).toEqual({ window: 900, max: 5 });
+    expect(security.rateLimit).toEqual({
+      enabled: true,
+      customRules: {
+        "/sign-in/email": { window: 900, max: 5 },
+      },
+    });
     expect(security.advanced.crossSubDomainCookies.enabled).toBe(false);
     expect(security.advanced.useSecureCookies).toBe(true);
-    expect(CLOSED_AUTH_PATHS).toContain("/sign-up/email");
-    expect(CLOSED_AUTH_PATHS).toContain("/sign-in/email");
+  });
+
+  test("keeps email change, account deletion, account linking, and link sign-in off", () => {
+    const security = authSecurityOptions({});
+    expect(security.user.changeEmail.enabled).toBe(false);
+    expect(security.user.deleteUser.enabled).toBe(false);
+    expect(security.account.accountLinking.enabled).toBe(false);
+    expect(security.emailVerification).toEqual({
+      sendOnSignUp: false,
+      sendOnSignIn: false,
+      autoSignInAfterVerification: false,
+    });
+  });
+
+  test("still lists the takeover routes as disabled, and not password sign-in", () => {
+    for (const path of [
+      "/sign-up/email",
+      "/sign-in/social",
+      "/link-social",
+      "/change-email",
+      "/change-password",
+      "/delete-user",
+      "/delete-user/callback",
+      "/request-password-reset",
+      "/reset-password",
+      "/send-verification-email",
+      "/verify-email",
+    ]) {
+      expect(CLOSED_AUTH_PATHS, path).toContain(path);
+    }
+    expect(CLOSED_AUTH_PATHS).not.toContain("/sign-in/email");
   });
 
   test("uses BETTER_AUTH_URL only on the production deployment", () => {
@@ -200,6 +288,58 @@ describe("logs", () => {
     expect(text).not.toContain("magic-link/verify");
     expect(text).toContain("[redacted]");
   });
+
+  test("redacts reset and verify links with the token in the path or the query", () => {
+    const text = redactAuthText(
+      [
+        "reset https://club.example/api/auth/reset-password/reset-token-value?callbackURL=%2Flogin",
+        "relative /api/auth/reset-password/relative-token-value",
+        "verify https://club.example/api/auth/verify-email?token=verify-token-value",
+        "setup https://club.example/setup?token=setup-token-value",
+      ].join(" "),
+      [],
+    );
+    expect(text).not.toMatch(/reset-token-value|relative-token-value|verify-token-value|setup-token-value/);
+    expect(text).not.toContain("/api/auth/");
+  });
+
+  test("redacts a scrypt hash, a password field, and a session cookie", async () => {
+    const hash = await hashPassword("correct horse battery");
+    const text = redactAuthText(
+      [
+        `Failed query: insert into "account" params: user-1,credential,${hash}`,
+        '{"email":"member@example.com","password":"plain-password-value"}',
+        "newPassword=other-password-value&currentPassword=old-password-value",
+        "Cookie: better-auth.session_token=cookie-token-value.signature; theme=dark",
+        '{"token":"json-token-value"}',
+      ].join(" "),
+      [],
+    );
+    expect(text).not.toContain(hash);
+    expect(text).not.toContain(hash.split(":")[1]);
+    expect(text).not.toMatch(/plain-password-value|other-password-value|old-password-value/);
+    expect(text).not.toMatch(/cookie-token-value|json-token-value/);
+    expect(text).toContain("member@example.com");
+    expect(text).toContain("theme=dark");
+  });
+
+  test("the Better Auth logger drops objects and redacts strings and errors", () => {
+    const env = { BETTER_AUTH_SECRET: "auth-secret-value-long" };
+    const line = safeAuthLog(
+      "sign-in failed",
+      [
+        { account: { password: "a".repeat(32) + ":" + "b".repeat(128) } },
+        new Error(`boom ${env.BETTER_AUTH_SECRET}`),
+        "token=string-token-value",
+      ],
+      env,
+    );
+    expect(line).not.toContain("b".repeat(128));
+    expect(line).not.toContain("[object Object]");
+    expect(line).not.toContain(env.BETTER_AUTH_SECRET);
+    expect(line).not.toContain("string-token-value");
+    expect(line).toContain("sign-in failed");
+  });
 });
 
 describe("server-only env in the repo", () => {
@@ -217,15 +357,49 @@ describe("server-only env in the repo", () => {
     expect(authSource).not.toContain("VERCEL_URL");
     expect(authSource).toContain('provider: "pg"');
     expect(authSource).toContain("nextCookies()");
-    const plugins = authSource.slice(authSource.indexOf("plugins: ["));
-    expect(plugins.indexOf("magicLink(")).toBeLessThan(plugins.indexOf("nextCookies()"));
+    expect(authSource).toContain("firstName");
+    expect(authSource).toContain("lastName");
+    expect(authSource).toContain("session: security.session");
+    expect(authSource).toContain("plugins: [nextCookies()]");
+    expect(authSource).not.toMatch(/magic|better-auth\/plugins|socialProviders/i);
+
+    const security = authSecurityOptions({ NODE_ENV: "production" });
+    expect(security.session.cookieCache.enabled).toBe(false);
 
     const example = readFileSync(path.join(root, ".env.example"), "utf8");
     expect(example).toContain("BETTER_AUTH_URL=");
     expect(example).not.toContain("NEXT_PUBLIC_");
     expect(example).not.toContain("VERCEL_URL");
   });
+
+  test("no magic-link sign-in remains in the app", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    for (const file of sourceFiles(root)) {
+      const source = readFileSync(file, "utf8");
+      expect(source, file).not.toMatch(/magicLink|magic-link|signInMagicLink/);
+    }
+  });
+
+  test("only the auth wiring touches the account table, so no page query selects the password hash", () => {
+    const root = path.resolve(import.meta.dirname, "..");
+    const authWiring = new Set(["lib/auth.ts", "lib/db/auth-schema.ts", "lib/db/client.ts"].map((file) => path.join(root, file)));
+    const files = [...sourceFiles(root), ...walkFrom(path.join(root, "scripts"))];
+    for (const file of files) {
+      if (authWiring.has(file)) continue;
+      const source = readFileSync(file, "utf8");
+      expect(source, file).not.toMatch(/import\s*\{[^}]*\b(?:account|authTables)\b[^}]*\}\s*from\s*["'][^"']*auth-schema["']/);
+      expect(source, file).not.toMatch(/\bquery\.account\b|from\s+"?account"?\b|\baccount\.password\b/i);
+    }
+    const client = readFileSync(path.join(root, "lib/db/client.ts"), "utf8");
+    expect(client).not.toMatch(/\.select\(|\.from\(/);
+  });
 });
+
+function walkFrom(directory: string): string[] {
+  const found: string[] = [];
+  walk(directory, found);
+  return found;
+}
 
 function sourceFiles(root: string): string[] {
   const found: string[] = [];

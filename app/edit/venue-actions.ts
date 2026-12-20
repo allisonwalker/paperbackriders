@@ -1,8 +1,8 @@
 "use server";
 
 import { redirect } from "next/navigation";
+import { MemberRequiredError } from "@/lib/members";
 import { saveVenueName, type VenueNameErrors } from "@/lib/visit-records";
-import { RecordKeeperRequiredError } from "@/lib/record-keeper";
 
 export type VenueFormState = {
   status: "idle" | "invalid" | "missing" | "forbidden" | "error";
@@ -10,7 +10,7 @@ export type VenueFormState = {
   errors?: VenueNameErrors;
 };
 
-const SIGN_IN_REQUIRED = "You need to be signed in as the record keeper.";
+const SIGN_IN_REQUIRED = "You need to be signed in as a club member.";
 const SAVE_FAILED = "The venue name could not be saved.";
 
 export async function saveVenueNameAction(
@@ -36,7 +36,7 @@ async function runSave(formData: FormData): Promise<{ status: "saved"; month: st
     if (result.status === "missing") return { status: "missing", message: result.message };
     return { status: "error", message: SAVE_FAILED };
   } catch (error) {
-    if (error instanceof RecordKeeperRequiredError) {
+    if (error instanceof MemberRequiredError) {
       return { status: "forbidden", message: SIGN_IN_REQUIRED };
     }
     throw error;

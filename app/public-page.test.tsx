@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, test } from "vitest";
 import { NO_UPCOMING_MEETING, type MeetingView } from "@/lib/meeting";
 import type { FeaturedPickState, HistoryEntry, HistoryState } from "@/lib/picks";
+import { ratingKey, type RatingSummaries } from "@/lib/rating-summary";
 import { PublicPage } from "./public-page";
 
 const book: FeaturedPickState = {
@@ -39,8 +40,9 @@ function render(
   featured: FeaturedPickState,
   meeting: MeetingView = none,
   history: HistoryState = noHistory,
+  ratings: RatingSummaries = {},
 ): string {
-  return renderToStaticMarkup(<PublicPage featured={featured} meeting={meeting} history={history} />);
+  return renderToStaticMarkup(<PublicPage featured={featured} meeting={meeting} history={history} ratings={ratings} />);
 }
 
 describe("public page", () => {
@@ -270,6 +272,8 @@ describe("public page", () => {
     const entries: HistoryEntry[] = [
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "main",
         month: "2026-12-01",
         monthLabel: "December 2026",
         title: "Piranesi",
@@ -282,6 +286,8 @@ describe("public page", () => {
       },
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "main",
         month: "2026-10-01",
         monthLabel: "October 2026",
         title: "The Prestige",
@@ -294,6 +300,8 @@ describe("public page", () => {
       },
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "also",
         month: "2026-10-01",
         monthLabel: "October 2026",
         title: "The Wicker Husband",
@@ -368,6 +376,8 @@ describe("public page", () => {
     const entries: HistoryEntry[] = [
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "main",
         month: "2027-02-01",
         monthLabel: "February 2027",
         title: "Later",
@@ -380,6 +390,8 @@ describe("public page", () => {
       },
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "main",
         month: "2026-12-01",
         monthLabel: "December 2026",
         title: "Soon",
@@ -392,6 +404,8 @@ describe("public page", () => {
       },
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "also",
         month: "2026-12-01",
         monthLabel: "December 2026",
         title: "Also soon",
@@ -417,6 +431,8 @@ describe("public page", () => {
       entries: [
         {
           kind: "book",
+          pickId: "11111111-1111-4111-8111-111111111111",
+          slot: "main",
           month: "2026-10-01",
           monthLabel: "October 2026",
           title: "The Prestige",
@@ -441,6 +457,8 @@ describe("public page", () => {
     const entries: HistoryEntry[] = [
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "main",
         month: "2024-06-01",
         monthLabel: "June 2024",
         title: "Shadow of the Wind",
@@ -453,6 +471,8 @@ describe("public page", () => {
       },
       {
         kind: "book",
+        pickId: "11111111-1111-4111-8111-111111111111",
+        slot: "main",
         month: "2024-05-01",
         monthLabel: "May 2024",
         title: "Untitled book",
@@ -525,6 +545,135 @@ describe("public page", () => {
     expect(dateline).not.toContain("<script>alert");
     expect(dateline).not.toContain("mailto:");
     expect(dateline).not.toContain("<a ");
+  });
+
+  describe("scores on the catalog", () => {
+    const octoberId = "0c70be70-0000-4000-8000-000000000010";
+    const septemberId = "5e970000-0000-4000-8000-000000000009";
+    const decemberId = "dec00000-0000-4000-8000-000000000012";
+
+    function bookEntry(
+      pickId: string,
+      slot: "main" | "also",
+      month: string,
+      monthLabel: string,
+      title: string,
+      marked = false,
+    ): HistoryEntry {
+      return {
+        kind: "book",
+        pickId,
+        slot,
+        month,
+        monthLabel,
+        title,
+        author: "Author",
+        pageCount: null,
+        genre: null,
+        coverUrl: null,
+        marked,
+        entryKey: slot === "also" ? `${month}:also` : month,
+      };
+    }
+
+    const entries: HistoryEntry[] = [
+      bookEntry(decemberId, "main", "2026-12-01", "December 2026", "Piranesi"),
+      bookEntry(octoberId, "main", "2026-10-01", "October 2026", "The Prestige", true),
+      bookEntry(octoberId, "also", "2026-10-01", "October 2026", "The Wicker Husband", true),
+      bookEntry(septemberId, "main", "2026-09-01", "September 2026", "Mexican Gothic"),
+      {
+        kind: "prompt",
+        month: "2026-03-01",
+        monthLabel: "March 2026",
+        promptText: "Read a book from the year you were born.",
+        marked: false,
+        entryKey: "2026-03-01",
+      },
+    ];
+
+    const ratings: RatingSummaries = {
+      [ratingKey(octoberId, "main")]: { count: 3, average: 4.3, viewerStars: 5 },
+      [ratingKey(octoberId, "also")]: { count: 1, average: 2, viewerStars: null },
+      [ratingKey(decemberId, "main")]: { count: 2, average: 3.5, viewerStars: 3 },
+    };
+
+    function rowFor(html: string, text: string): string {
+      const at = html.indexOf(text);
+      expect(at, text).toBeGreaterThan(-1);
+      return html.slice(html.lastIndexOf("<li", at), html.indexOf("</li>", at));
+    }
+
+    test("shows the average to one decimal, the count, and this member's own stars on a reached main book", () => {
+      const html = render(book, none, { status: "ready", entries }, ratings);
+      const row = rowFor(html, '<span class="title">The Prestige</span>');
+
+      expect(row).toContain('<span class="rating-average">4.3</span>');
+      expect(row).toContain("3 scores");
+      expect(row).not.toContain("Not scored by you");
+      expect(row).toContain('name="pickId" value="0c70be70-0000-4000-8000-000000000010"');
+      expect(row).toContain('name="slot" value="main"');
+      expect(row.match(/name="stars"/g)).toHaveLength(5);
+      expect(row).toMatch(/<button(?=[^>]*value="5")(?=[^>]*aria-pressed="true")[^>]*>/);
+      expect(row).toMatch(/<button(?=[^>]*value="4")(?=[^>]*aria-pressed="false")[^>]*>/);
+      expect(row).toContain("Your score for The Prestige");
+    });
+
+    test("scores the second book of a reached month on its own slot and marks it unscored for this member", () => {
+      const html = render(book, none, { status: "ready", entries }, ratings);
+      const row = rowFor(html, '<span class="title">The Wicker Husband</span>');
+
+      expect(row).toContain('<span class="rating-average">2.0</span>');
+      expect(row).toContain("1 score");
+      expect(row).not.toContain("1 scores");
+      expect(row).toContain("Not scored by you");
+      expect(row).toContain('name="slot" value="also"');
+      expect(row).not.toMatch(/aria-pressed="true"/);
+    });
+
+    test("an earlier book nobody has scored says so and still offers the control", () => {
+      const html = render(book, none, { status: "ready", entries }, ratings);
+      const row = rowFor(html, '<span class="title">Mexican Gothic</span>');
+
+      expect(row).toContain("No scores yet");
+      expect(row).toContain("Not scored by you");
+      expect(row).not.toContain("rating-average");
+      expect(row.match(/name="stars"/g)).toHaveLength(5);
+    });
+
+    test("future months and prompts show no average, no marker, and no control", () => {
+      const html = render(book, none, { status: "ready", entries }, ratings);
+      const future = rowFor(html, '<span class="title">Piranesi</span>');
+      const prompt = rowFor(html, "Read a book from the year you were born.");
+
+      for (const row of [future, prompt]) {
+        expect(row).not.toContain('class="rating"');
+        expect(row).not.toContain("3.5");
+        expect(row).not.toContain("score");
+        expect(row).not.toContain("Not scored by you");
+        expect(row).not.toContain("<form");
+        expect(row).not.toContain('name="stars"');
+      }
+    });
+
+    test("with no current pick selected, every saved book is reached and can be scored", () => {
+      const html = render({ status: "unselected" }, none, { status: "ready", entries }, ratings);
+      const december = rowFor(html, '<span class="title">Piranesi</span>');
+
+      expect(december).toContain('<span class="rating-average">3.5</span>');
+      expect(december).toContain('name="stars"');
+      expect(rowFor(html, "Read a book from the year you were born.")).not.toContain('name="stars"');
+    });
+
+    test("the form never carries a member or user id; the session decides who is scoring", () => {
+      const html = render(book, none, { status: "ready", entries }, ratings);
+      const forms = html.match(/<form[\s\S]*?<\/form>/g) ?? [];
+
+      expect(forms.length).toBe(3);
+      for (const form of forms) {
+        expect(form).not.toMatch(/name="(user|userId|user_id|member|memberId|email)"/i);
+        expect(form).not.toContain("@");
+      }
+    });
   });
 
   test("shares the catalog lockup, with the mark left of the name until 720px", () => {

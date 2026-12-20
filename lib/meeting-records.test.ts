@@ -11,7 +11,7 @@ import {
   type SkipStore,
   type StoredMeeting,
 } from "./meeting-records";
-import { RecordKeeperRequiredError } from "./record-keeper";
+import { MemberRequiredError } from "./members";
 import type { PickRecord } from "./picks";
 
 const promptPick: MeetingPickRef = { id: "prompt-1", kind: "prompt" };
@@ -64,12 +64,17 @@ function explodingStore(): MeetingStore {
   return { findPick: fail, save: fail };
 }
 
-const keeper = async () => ({ email: "keeper@example.com" });
-const stranger = async () => ({ email: "member@example.com" });
+const member = async () => ({ email: "member@example.com", userId: "user-1" });
 const nobody = async () => null;
+const activeMembers = { isActive: async () => true };
+const inactiveMembers = { isActive: async () => false };
 
-function options(store: MeetingStore, readSession: typeof keeper | typeof stranger | typeof nobody = keeper) {
-  return { store, readSession, allowlisted: "keeper@example.com", timeZone: CLUB_TIMEZONE };
+function options(
+  store: MeetingStore,
+  readSession: typeof member | typeof nobody = member,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
+) {
+  return { store, readSession, memberStore, timeZone: CLUB_TIMEZONE };
 }
 
 const meetingInput = {
@@ -80,30 +85,30 @@ const meetingInput = {
 };
 
 describe("save the next meeting", () => {
-  test("a caller who is not the record keeper cannot save", async () => {
+  test("a caller without an active membership cannot save", async () => {
     const memory = memoryStore();
 
     await expect(saveMeeting(meetingInput, options(explodingStore(), nobody))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
+      MemberRequiredError,
     );
-    await expect(saveMeeting(meetingInput, options(explodingStore(), stranger))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
+    await expect(saveMeeting(meetingInput, options(explodingStore(), member, inactiveMembers))).rejects.toBeInstanceOf(
+      MemberRequiredError,
     );
 
     expect(memory.state).toMatchObject({ find: 0, save: 0, row: null });
   });
 
-  test("saveMeeting calls requireRecordKeeper and replaces the one row", () => {
+  test("saveMeeting calls requireMember and replaces the one row", () => {
     const source = readFileSync(new URL("./meeting-records.ts", import.meta.url), "utf8");
     const action = readFileSync(new URL("../app/edit/meeting-actions.ts", import.meta.url), "utf8");
     const form = readFileSync(new URL("../app/edit/meeting-form.tsx", import.meta.url), "utf8");
 
-    expect(source).toContain("requireRecordKeeper(");
+    expect(source).toContain("requireMember(");
     expect(source).toContain("onConflictDoUpdate");
     expect(source).not.toMatch(/geocode|maps\.|fetch\s*\(/);
     expect(source).toContain(".delete(meetings)");
     expect(action).toContain("saveMeeting");
-    expect(action).toContain("RecordKeeperRequiredError");
+    expect(action).toContain("MemberRequiredError");
     expect(action).not.toContain("getDb(");
     expect(form).not.toMatch(/geocode|maps\.|type="tel"|type="email"|name="phone"|name="email"/);
   });
@@ -262,24 +267,28 @@ function explodingSkipStore(): SkipStore {
   };
 }
 
-function skipOptions(store: SkipStore, readSession: typeof keeper | typeof stranger | typeof nobody = keeper) {
-  return { store, readSession, allowlisted: "keeper@example.com", timeZone: CLUB_TIMEZONE, now: skipNow };
+function skipOptions(
+  store: SkipStore,
+  readSession: typeof member | typeof nobody = member,
+  memberStore: typeof activeMembers | typeof inactiveMembers = activeMembers,
+) {
+  return { store, readSession, memberStore, timeZone: CLUB_TIMEZONE, now: skipNow };
 }
 
 describe("skip the current meeting", () => {
-  test("a caller who is not the record keeper cannot skip", async () => {
+  test("a caller without an active membership cannot skip", async () => {
     await expect(skipCurrentMeeting(skipOptions(explodingSkipStore(), nobody))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
+      MemberRequiredError,
     );
-    await expect(skipCurrentMeeting(skipOptions(explodingSkipStore(), stranger))).rejects.toBeInstanceOf(
-      RecordKeeperRequiredError,
+    await expect(skipCurrentMeeting(skipOptions(explodingSkipStore(), member, inactiveMembers))).rejects.toBeInstanceOf(
+      MemberRequiredError,
     );
 
     const source = readFileSync(new URL("./meeting-records.ts", import.meta.url), "utf8");
     const start = source.indexOf("export async function skipCurrentMeeting");
     const body = source.slice(start, source.indexOf("function defaultSkipStore"));
-    expect(body.indexOf("requireRecordKeeper(")).toBeGreaterThanOrEqual(0);
-    expect(body.indexOf("requireRecordKeeper(")).toBeLessThan(body.indexOf("rememberHappened"));
+    expect(body.indexOf("requireMember(")).toBeGreaterThanOrEqual(0);
+    expect(body.indexOf("requireMember(")).toBeLessThan(body.indexOf("rememberHappened"));
     expect(body).not.toContain("getDb(");
   });
 

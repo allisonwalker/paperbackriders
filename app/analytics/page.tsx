@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { requireClubMember } from "@/lib/club-gate";
 import { loadReadingTotals } from "@/lib/reading";
 import { loadMeetingPins } from "@/lib/visits";
 import { AnalyticsPage } from "./analytics-page";
@@ -14,6 +15,7 @@ export const metadata = {
 
 export default async function Page() {
   await connection();
+  await requireClubMember("/analytics");
   const [reading, pins] = await Promise.all([loadReadingTotals(), loadMeetingPins()]);
   return <AnalyticsPage reading={reading} pins={pins} />;
 }

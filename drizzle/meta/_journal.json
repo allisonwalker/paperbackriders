@@ -43,6 +43,34 @@
       "when": 1794333170015,
       "tag": "0005_perpetual_fixer",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1795564829832,
+      "tag": "0006_blue_talkback",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795916909292,
+      "tag": "0007_account_password_hash",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796401563303,
+      "tag": "0008_auth_rate_limit",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797630507814,
+      "tag": "0009_ratings_and_attributions",
+      "breakpoints": true
     }
   ]
 }

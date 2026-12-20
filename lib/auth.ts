@@ -1,22 +1,41 @@
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { magicLink } from "better-auth/plugins/magic-link";
-import { betterAuth } from "better-auth";
+import { APIError } from "better-auth/api";
+import { betterAuth, type BetterAuthOptions } from "better-auth";
 import { nextCookies } from "better-auth/next-js";
-import { deliverMagicLink, safeAuthLog } from "./auth-mail";
 import {
   CLOSED_AUTH_PATHS,
   allowUserCreate,
   allowUserUpdate,
-  allowVerificationCreate,
   assertServerOnlyAuthEnv,
   authSecurityOptions,
   requireAuthSecret,
+  safeAuthLog,
   type AuthEnv,
 } from "./auth-policy";
+import {
+  createEmailScopedRateLimitStorage,
+  createPostgresRateLimitStorage,
+  withSignInRateLimitEmail,
+  type AuthRateLimitStorage,
+} from "./auth-rate-limit";
 import { getDb } from "./db/client";
 import { authTables } from "./db/auth-schema";
+import { dbMemberStore, namesForAccount, type MemberStore } from "./members";
 
 export { asRecordKeeper, RecordKeeperRequiredError, requireRecordKeeper } from "./record-keeper";
+export {
+  AdminRequiredError,
+  MemberRequiredError,
+  ensureRecordKeeperMember,
+  requireAdmin,
+  requireMember,
+} from "./members";
+
+export type AuthDependencies = {
+  database?: BetterAuthOptions["database"];
+  memberStore?: Pick<MemberStore, "isActiveUser">;
+  rateLimitStorage?: AuthRateLimitStorage;
+};
 
 let auth: ReturnType<typeof createAuth> | undefined;
 
@@ -25,51 +44,103 @@ export function getAuth(): ReturnType<typeof createAuth> {
   return auth;
 }
 
-export function createAuth(env: AuthEnv = process.env) {
+export function createAuth(env: AuthEnv = process.env, deps: AuthDependencies = {}) {
   assertServerOnlyAuthEnv(env);
   const security = authSecurityOptions(env);
   const allowlisted = env.RECORD_KEEPER_EMAIL;
+  const memberStore = deps.memberStore ?? dbMemberStore();
+  const rateLimitStorage = createEmailScopedRateLimitStorage(
+    deps.rateLimitStorage ?? createPostgresRateLimitStorage(),
+  );
 
-  return betterAuth({
+  const instance = betterAuth({
     secret: requireAuthSecret(env),
     baseURL: security.baseURL,
-    database: drizzleAdapter(getDb(), {
-      provider: "pg",
-      schema: authTables,
-    }),
+    basePath: security.basePath,
+    database:
+      deps.database ??
+      drizzleAdapter(getDb(), {
+        provider: "pg",
+        schema: authTables,
+      }),
     emailAndPassword: security.emailAndPassword,
+    emailVerification: security.emailVerification,
+    account: security.account,
     session: security.session,
+    rateLimit: {
+      ...security.rateLimit,
+      customStorage: rateLimitStorage,
+    },
+    user: {
+      ...security.user,
+      additionalFields: {
+        firstName: { type: "string", required: true, input: true },
+        lastName: { type: "string", required: true, input: true },
+      },
+    },
     telemetry: { enabled: false },
     advanced: security.advanced,
     disabledPaths: [...CLOSED_AUTH_PATHS],
     databaseHooks: {
       user: {
         create: {
-          before: async (user) => (allowUserCreate(user, allowlisted) ? undefined : false),
+          before: async (user) => {
+            if (!allowUserCreate(user, allowlisted)) return false;
+            const names = namesForAccount({
+              firstName: "firstName" in user ? String(user.firstName ?? "") : "",
+              lastName: "lastName" in user ? String(user.lastName ?? "") : "",
+              name: typeof user.name === "string" ? user.name : "",
+              email: typeof user.email === "string" ? user.email : "",
+            });
+            return {
+              data: {
+                ...user,
+                firstName: names.firstName,
+                lastName: names.lastName,
+                name: names.name,
+              },
+            };
+          },
         },
         update: {
-          before: async (user) => (allowUserUpdate(user, allowlisted) ? undefined : false),
+          before: async (user) => {
+            if (!allowUserUpdate(user, allowlisted)) return false;
+            const firstName = "firstName" in user && typeof user.firstName === "string" ? user.firstName : null;
+            const lastName = "lastName" in user && typeof user.lastName === "string" ? user.lastName : null;
+            if (firstName === null || lastName === null) return undefined;
+            const names = namesForAccount({ firstName, lastName });
+            return {
+              data: {
+                ...user,
+                firstName: names.firstName,
+                lastName: names.lastName,
+                name: names.name,
+              },
+            };
+          },
+        },
+      },
+      session: {
+        create: {
+          before: async (session) => {
+            const active = await memberStore.isActiveUser(session.userId);
+            if (!active) {
+              throw new APIError("UNAUTHORIZED", {
+                code: "INVALID_EMAIL_OR_PASSWORD",
+                message: "Invalid email or password",
+              });
+            }
+          },
         },
       },
       verification: {
         create: {
-          before: async (verification) => (allowVerificationCreate(verification, allowlisted) ? undefined : false),
+          // No mailbox link exists until the setup and reset stories add theirs.
+          before: async () => false,
         },
       },
     },
-    plugins: [
-      magicLink({
-        expiresIn: 60 * 5,
-        storeToken: "hashed",
-        // The first accepted link creates the one user. Creation is refused
-        // for every other address by the user hook above. Password sign-up stays off.
-        disableSignUp: false,
-        sendMagicLink: async ({ email, url }) => {
-          await deliverMagicLink({ email, url, env });
-        },
-      }),
-      nextCookies(),
-    ],
+    plugins: [nextCookies()],
     logger: {
       level: "error",
       log: (level, message, ...args) => {
@@ -80,4 +151,8 @@ export function createAuth(env: AuthEnv = process.env) {
       },
     },
   });
+
+  const baseHandler = instance.handler;
+  instance.handler = (request: Request) => withSignInRateLimitEmail(request, () => baseHandler(request));
+  return instance;
 }

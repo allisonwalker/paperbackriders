@@ -11,20 +11,53 @@ const PUBLIC_AUTH_ENV = [
   "PUBLIC_BETTER_AUTH_URL",
 ] as const;
 
-/** Password, social, and account-takeover routes. Magic link is not in this list. */
+export const AUTH_BASE_PATH = "/api/auth";
+
+/**
+ * The only Better Auth routes reachable over HTTP. Every other route, including
+ * ones with a path parameter and ones a library upgrade adds, answers 404 before
+ * Better Auth sees the request. The setup and reset stories add theirs here.
+ */
+export const OPEN_AUTH_ROUTES = [{ method: "POST", path: "/sign-in/email" }] as const;
+
+/**
+ * Better Auth matches these exactly, so they are a second lock behind
+ * OPEN_AUTH_ROUTES, not the gate. Takeover and mailbox-link routes stay listed
+ * until a story opens one on purpose.
+ */
 export const CLOSED_AUTH_PATHS = [
   "/sign-up/email",
-  "/sign-in/email",
   "/change-password",
+  "/set-password",
   "/request-password-reset",
   "/reset-password",
   "/verify-password",
+  "/send-verification-email",
+  "/verify-email",
   "/sign-in/social",
   "/link-social",
+  "/unlink-account",
+  "/refresh-token",
+  "/get-access-token",
+  "/account-info",
   "/delete-user",
   "/delete-user/callback",
   "/change-email",
 ] as const;
+
+export function isOpenAuthRoute(method: string, url: string): boolean {
+  let pathname: string;
+  try {
+    pathname = new URL(url).pathname;
+  } catch {
+    return false;
+  }
+  const prefix = `${AUTH_BASE_PATH}/`;
+  if (!pathname.startsWith(prefix)) return false;
+  const path = pathname.slice(AUTH_BASE_PATH.length);
+  const verb = method.toUpperCase();
+  return OPEN_AUTH_ROUTES.some((route) => route.method === verb && route.path === path);
+}
 
 export function normalizeEmail(value: string | null | undefined): string | null {
   if (typeof value !== "string") return null;
@@ -52,20 +85,9 @@ export function allowUserUpdate(user: { email?: unknown }, allowlisted: string |
   return typeof user.email === "string" && isRecordKeeperEmail(user.email, allowlisted);
 }
 
-export function allowVerificationCreate(
-  data: { identifier?: unknown; value?: unknown },
-  allowlisted: string | null | undefined,
-): boolean {
-  const identifier = typeof data.identifier === "string" ? data.identifier : "";
-  const email = magicLinkEmail(data.value);
-  const magicLink = identifier.startsWith("magic-link:") || email !== null;
-  if (!magicLink) return false;
-  return isRecordKeeperEmail(email, allowlisted);
-}
-
 /**
  * The production deployment passes BETTER_AUTH_URL through. Preview and local
- * ignore it, even if it was copied from production, so the magic link uses the
+ * ignore it, even if it was copied from production, so auth URLs use the
  * request host. VERCEL_URL is ignored.
  */
 export function resolveAuthBaseURL(env: AuthEnv): string | undefined {
@@ -75,7 +97,7 @@ export function resolveAuthBaseURL(env: AuthEnv): string | undefined {
 }
 
 /**
- * Hosts that may appear in a magic link when BETTER_AUTH_URL is unset.
+ * Hosts Better Auth may treat as its own when BETTER_AUTH_URL is unset.
  * A direct server-action call has no base URL until the request host is read.
  */
 export const REQUEST_HOSTS = ["127.0.0.1:3000", "localhost:3000", "*.vercel.app"] as const;
@@ -129,11 +151,48 @@ export function sessionCookieAttributes(nodeEnv: string | undefined): {
   };
 }
 
+export const MIN_PASSWORD_LENGTH = 8;
+export const SESSION_MAX_AGE_SECONDS = 60 * 60 * 24 * 30;
+export const SESSION_UPDATE_AGE_SECONDS = 60 * 60 * 24;
+export const SIGN_IN_RATE_LIMIT = {
+  window: 15 * 60,
+  max: 5,
+} as const;
+
 export function authSecurityOptions(env: AuthEnv) {
   return {
     baseURL: authBaseURL(env),
-    emailAndPassword: { enabled: false as const, disableSignUp: true as const },
-    session: { cookieCache: { enabled: false as const } },
+    basePath: AUTH_BASE_PATH,
+    emailAndPassword: {
+      enabled: true as const,
+      disableSignUp: true as const,
+      requireEmailVerification: false as const,
+      minPasswordLength: MIN_PASSWORD_LENGTH,
+    },
+    emailVerification: {
+      sendOnSignUp: false as const,
+      sendOnSignIn: false as const,
+      autoSignInAfterVerification: false as const,
+    },
+    user: {
+      changeEmail: { enabled: false as const },
+      deleteUser: { enabled: false as const },
+    },
+    account: { accountLinking: { enabled: false as const } },
+    session: {
+      expiresIn: SESSION_MAX_AGE_SECONDS,
+      updateAge: SESSION_UPDATE_AGE_SECONDS,
+      cookieCache: { enabled: false as const },
+    },
+    rateLimit: {
+      enabled: true as const,
+      customRules: {
+        "/sign-in/email": {
+          window: SIGN_IN_RATE_LIMIT.window,
+          max: SIGN_IN_RATE_LIMIT.max,
+        },
+      },
+    },
     advanced: {
       useSecureCookies: env.NODE_ENV === "production",
       defaultCookieAttributes: sessionCookieAttributes(env.NODE_ENV),
@@ -150,8 +209,11 @@ export function redactAuthText(value: string, secrets: Array<string | undefined>
     text = text.split(trimmed).join("[redacted]");
   }
   text = text.replace(/postgres(?:ql)?:\/\/\S+/gi, "[redacted]");
-  text = text.replace(/https?:\/\/\S*magic-link\/verify\S*/gi, "[redacted]");
-  text = text.replace(/([?&]token=)[^&\s]+/gi, "$1[redacted]");
+  // Better Auth's mailbox links carry their token in the path under the auth base path.
+  text = text.replace(/(?:https?:\/\/[^\s/]*)?\/api\/auth\/\S*/gi, "[redacted]");
+  // Better Auth's scrypt hash: 16-byte hex salt, colon, 64-byte hex key.
+  text = text.replace(/\b[0-9a-f]{32}:[0-9a-f]{128}\b/gi, "[redacted]");
+  text = text.replace(/(\b\w*(?:password|token)"?\s*[:=]\s*)("[^"]*"|[^\s,&;}]+)/gi, "$1[redacted]");
   text = text.replace(/Bearer\s+\S+/gi, "Bearer [redacted]");
   return text;
 }
@@ -165,19 +227,12 @@ export function logAuthFailure(error: unknown, env: AuthEnv = process.env): void
   console.error(redactAuthText(message, authSecretValues(env)));
 }
 
-function magicLinkEmail(value: unknown): string | null {
-  const record = typeof value === "string" ? parseJson(value) : value;
-  if (!record || typeof record !== "object") return null;
-  const type = "type" in record ? record.type : undefined;
-  const email = "email" in record ? record.email : undefined;
-  if (type !== "magic-link" || typeof email !== "string") return null;
-  return email;
-}
-
-function parseJson(value: string): unknown {
-  try {
-    return JSON.parse(value) as unknown;
-  } catch {
-    return null;
-  }
+/** Better Auth logger line. Objects are dropped because they can carry a user, an account, or a session. */
+export function safeAuthLog(message: string, args: unknown[], env: AuthEnv): string {
+  const extra = args.map((arg) => {
+    if (typeof arg === "string") return arg;
+    if (arg instanceof Error) return arg.message;
+    return "";
+  });
+  return redactAuthText([message, ...extra].filter(Boolean).join(" "), authSecretValues(env));
 }
