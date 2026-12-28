@@ -135,7 +135,7 @@ export function createAuth(env: AuthEnv = process.env, deps: AuthDependencies = 
       },
       verification: {
         create: {
-          // No mailbox link exists until the setup and reset stories add theirs.
+          // First-password links live in password_setup_token. No mailbox link goes through Better Auth.
           before: async () => false,
         },
       },

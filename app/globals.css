@@ -504,6 +504,18 @@ h2 + .dateline,
   margin: 0;
 }
 
+.setup-request-form {
+  margin-top: 2.5rem;
+  padding-top: 1.5rem;
+  border-top: 1px solid var(--ink);
+}
+
+.login-subheading {
+  margin: 0;
+  font-family: var(--font-fraunces), Georgia, serif;
+  font-size: 1.2rem;
+}
+
 .edit-note {
   max-width: 36rem;
   margin: 0;

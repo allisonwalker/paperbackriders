@@ -46,6 +46,13 @@ export async function extractSignInEmail(request: Request): Promise<string | nul
   return null;
 }
 
+export function hashedEmailRateLimitKey(email: string, path: string): string | null {
+  const normalized = normalizeEmail(email);
+  if (!normalized) return null;
+  const digest = createHash("sha256").update(normalized).digest("hex");
+  return `email:${digest}|${path}`;
+}
+
 /**
  * Replaces Better Auth's default IP bucket with a hashed per-email bucket on
  * password sign-in so attempts are limited per email address (5 per 15 minutes)
@@ -53,10 +60,9 @@ export async function extractSignInEmail(request: Request): Promise<string | nul
  * putting raw member emails into rate-limit keys or error logs.
  */
 export function resolveRateLimitKey(defaultKey: string, email: string | null | undefined): string {
-  const normalized = normalizeEmail(email);
-  if (normalized && defaultKey.endsWith(`|${SIGN_IN_PATH}`)) {
-    const digest = createHash("sha256").update(normalized).digest("hex");
-    return `email:${digest}|${SIGN_IN_PATH}`;
+  if (typeof email === "string" && defaultKey.endsWith(`|${SIGN_IN_PATH}`)) {
+    const key = hashedEmailRateLimitKey(email, SIGN_IN_PATH);
+    if (key) return key;
   }
   return defaultKey;
 }

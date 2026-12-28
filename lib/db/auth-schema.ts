@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { bigint, boolean, check, index, integer, pgTable, text, timestamp } from "drizzle-orm/pg-core";
+import { members } from "./schema";
 
 /**
  * Better Auth account tables. The club email list lives in `members`, not here.
@@ -96,5 +97,27 @@ export const rateLimit = pgTable("rate_limit", {
   count: integer("count").notNull(),
   lastRequest: bigint("last_request", { mode: "number" }).notNull(),
 });
+
+/**
+ * Single-use first-password setup tokens. Only the SHA-256 hex digest is stored;
+ * raw tokens live exclusively in the email link sent via Resend.
+ */
+export const passwordSetupToken = pgTable(
+  "password_setup_token",
+  {
+    tokenHash: text("token_hash").primaryKey(),
+    email: text("email")
+      .notNull()
+      .references(() => members.email, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true, mode: "date" }).notNull(),
+    usedAt: timestamp("used_at", { withTimezone: true, mode: "date" }),
+    createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+  },
+  (table) => [
+    index("password_setup_token_email_idx").on(table.email),
+    index("password_setup_token_expires_at_idx").on(table.expiresAt),
+    check("password_setup_token_hash_hex", sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
+  ],
+);
 
 export const authTables = { user, session, account, verification };

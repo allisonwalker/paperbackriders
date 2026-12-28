@@ -71,6 +71,13 @@
       "when": 1797630507814,
       "tag": "0009_ratings_and_attributions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797792253990,
+      "tag": "0010_password_setup_token",
+      "breakpoints": true
     }
   ]
 }

@@ -382,7 +382,11 @@ describe("server-only env in the repo", () => {
 
   test("only the auth wiring touches the account table, so no page query selects the password hash", () => {
     const root = path.resolve(import.meta.dirname, "..");
-    const authWiring = new Set(["lib/auth.ts", "lib/db/auth-schema.ts", "lib/db/client.ts"].map((file) => path.join(root, file)));
+    const authWiring = new Set(
+      ["lib/auth.ts", "lib/db/auth-schema.ts", "lib/db/client.ts", "lib/first-password.ts"].map((file) =>
+        path.join(root, file),
+      ),
+    );
     const files = [...sourceFiles(root), ...walkFrom(path.join(root, "scripts"))];
     for (const file of files) {
       if (authWiring.has(file)) continue;
