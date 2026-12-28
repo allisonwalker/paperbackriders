@@ -1,4 +1,5 @@
 import { LoginForm } from "./login-form";
+import { SetupRequestForm } from "./setup-request-form";
 import { SIGN_IN_UNAVAILABLE_MESSAGE } from "./sign-in";
 
 const MARK_SRC = "/paperback-riders-mark.jpg";
@@ -26,7 +27,10 @@ export function LoginPage({ next = "/", unavailable = false }: { next?: string; 
               {SIGN_IN_UNAVAILABLE_MESSAGE}
             </p>
           ) : (
-            <LoginForm next={next} />
+            <>
+              <LoginForm next={next} />
+              <SetupRequestForm />
+            </>
           )}
         </section>
       </main>

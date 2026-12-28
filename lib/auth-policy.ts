@@ -16,7 +16,8 @@ export const AUTH_BASE_PATH = "/api/auth";
 /**
  * The only Better Auth routes reachable over HTTP. Every other route, including
  * ones with a path parameter and ones a library upgrade adds, answers 404 before
- * Better Auth sees the request. The setup and reset stories add theirs here.
+ * Better Auth sees the request. First-password links do not use Better Auth
+ * routes. The reset story adds its own here.
  */
 export const OPEN_AUTH_ROUTES = [{ method: "POST", path: "/sign-in/email" }] as const;
 

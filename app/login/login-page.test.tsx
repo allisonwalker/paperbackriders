@@ -56,6 +56,8 @@ describe("login page view", () => {
     expect(html).toContain('name="next"');
     expect(html).toContain('value="/analytics"');
     expect(html).toContain("Sign in");
+    expect(html).toContain("First time here?");
+    expect(html).toContain("Email me a setup link");
     expect(html).not.toContain("Catalog");
     expect(html).not.toContain("Analytics");
     expect(html).not.toContain("public-nav");

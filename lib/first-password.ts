@@ -91,6 +91,11 @@ export type RequestFirstPasswordDeps = {
   store?: FirstPasswordStore;
   rateLimitStorage?: AuthRateLimitStorage;
   deliver?: (input: { email: string; link: string; env: AuthEnv }) => Promise<void>;
+  /**
+   * Runs the send after the response. Waiting on the mail provider only for
+   * listed addresses would let response time reveal who is on the list.
+   */
+  defer?: (task: () => Promise<void>) => void;
   generateToken?: () => string;
   now?: () => number;
 };
@@ -223,14 +228,16 @@ export async function requestFirstPasswordLink(
     return { status: "error", message: SETUP_REQUEST_UNAVAILABLE_MESSAGE, email: rawEmail };
   }
 
-  try {
-    const link = buildFirstPasswordLink(origin, rawToken);
-    await deliver({ email, link, env });
-  } catch (error) {
-    await store.deleteToken(tokenHash).catch(() => undefined);
-    logAuthFailure(error, env);
-    return { status: "error", message: SETUP_REQUEST_UNAVAILABLE_MESSAGE, email: rawEmail };
-  }
+  const send = async () => {
+    try {
+      await deliver({ email, link: buildFirstPasswordLink(origin, rawToken), env });
+    } catch (error) {
+      await store.deleteToken(tokenHash).catch(() => undefined);
+      logAuthFailure(error, env);
+    }
+  };
+  if (deps.defer) deps.defer(send);
+  else await send();
 
   return { status: "sent", message: SETUP_REQUEST_SENT_MESSAGE, email: rawEmail };
 }
